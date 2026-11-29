@@ -1,0 +1,10 @@
+# Override opsional: tulis audit JSONL ke folder host yang stabil agar mudah dibaca Wazuh Agent.
+# Pakai:
+#   sudo install -d -o 10001 -g 10001 -m 750 /var/log/albis-antique
+#   docker compose -f docker-compose.yml -f docker-compose.wazuh.yml up -d
+# (uid 10001 = user `appuser` di dalam container; tanpa izin ini aplikasi tidak bisa menulis log.)
+# Path host dapat diganti lewat AUDIT_LOG_HOST_DIR di .env.
+services:
+  web:
+    volumes:
+      - ${AUDIT_LOG_HOST_DIR:-/var/log/albis-antique}:/app/instance/logs

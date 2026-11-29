@@ -18,9 +18,9 @@
         <div class="dashboard-content" data-admin-view="audit">
             <header class="admin-page-heading">
                 <div>
-                    <span class="eyebrow">RIWAYAT KEAMANAN</span>
+                    <span class="eyebrow">RIWAYAT AKTIVITAS</span>
                     <h1>Audit Log</h1>
-                    <p>Jejak aktivitas penting: login, perubahan produk, status pesanan, pembayaran, dan moderasi.</p>
+                    <p>Jejak aktivitas penting: perubahan produk (nilai sebelum → sesudah), status pesanan, pembayaran, refund, dan moderasi. Sinyal serangan dipantau di Wazuh.</p>
                 </div>
             </header>
 
@@ -36,7 +36,20 @@
                                 <td>{{ b.aktor }}</td>
                                 <td><span class="admin-status {{ 'is-pending' if 'gagal' in b.aksi or 'diblokir' in b.aksi else 'is-paid' }}">{{ b.aksi }}</span></td>
                                 <td>{{ b.target }}</td>
-                                <td>{{ b.detail }}</td>
+                                <td>{{ b.detail }}
+                                    {% set perubahan = (b.context or {}).get('perubahan') %}
+                                    {% if perubahan %}
+                                    <ul class="audit-diff">
+                                        {% for k, v in perubahan.items() %}
+                                        <li><strong>{{ k }}</strong>:
+                                            {% if v is mapping and 'dari' in v %}<span class="audit-from">{{ v.dari }}</span> → <span class="audit-to">{{ v.ke }}</span>
+                                            {% elif v is mapping %}{% for a, c in v.items() %}{{ a }} {{ c }} {% endfor %}
+                                            {% else %}{{ v }}{% endif %}
+                                        </li>
+                                        {% endfor %}
+                                    </ul>
+                                    {% endif %}
+                                </td>
                                 <td>{{ b.ip }}</td>
                             </tr>
                             {% else %}

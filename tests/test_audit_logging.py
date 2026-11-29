@@ -24,17 +24,17 @@ def test_audit_jsonl_hanya_ditulis_setelah_commit(app, client, tmp_path):
     assert "jsonl@test.local" not in json.dumps(event)
 
 
-def test_login_gagal_menghasilkan_event_normalisasi_tanpa_email_mentah(client, app):
+def test_login_gagal_menghasilkan_event_normalisasi_tanpa_email_mentah(client, app, jsonl):
     client.post("/auth/login", data={"email": "rahasia@example.test", "password": "PasswordYangSalah123"})
-    with app.app_context():
-        row = AuditLog.query.filter_by(event_action="auth.login.failed").one()
-        assert row.outcome == "failure"
-        assert row.severity == "medium"
-        assert "rahasia@example.test" not in row.actor_email
-        assert "PasswordYangSalah123" not in row.detail
+    event, = jsonl("auth.login.failed")
+    assert event["outcome"] == "failure" and event["severity"] == "medium" and event["event_kind"] == "security"
+    assert "rahasia@example.test" not in json.dumps(event)
+    assert "PasswordYangSalah123" not in json.dumps(event)
+    with app.app_context():            # sinyal keamanan hanya ke JSONL (Wazuh), tidak disimpan di database
+        assert AuditLog.query.filter_by(event_action="auth.login.failed").count() == 0
 
 
-def test_notifikasi_signature_invalid_dicatat_sebagai_event_payment(client, app, midtrans_ready):
+def test_notifikasi_signature_invalid_dicatat_sebagai_event_payment(client, app, midtrans_ready, jsonl):
     daftar_dan_login(client, email="payaudit@test.local", nama="Payment Audit")
     address_id = buat_alamat(client)
     created = client.post("/customer/api/orders", json={
@@ -50,28 +50,30 @@ def test_notifikasi_signature_invalid_dicatat_sebagai_event_payment(client, app,
     public_client = app.test_client()
     response = public_client.post("/midtrans/notifikasi", json=data)
     assert response.status_code == 403
+    event, = jsonl("payment.signature_invalid")
+    assert event["event_category"] == "payment" and event["outcome"] == "rejected" and event["severity"] == "high"
+    assert "signature_key" not in json.dumps(event.get("context") or {}).lower()
     with app.app_context():
-        row = AuditLog.query.filter_by(event_action="payment.signature_invalid").one()
-        assert row.event_category == "payment"
-        assert row.outcome == "rejected"
-        assert row.severity == "high"
-        assert "signature_key" not in json.dumps(row.context_data or {}).lower()
+        assert AuditLog.query.filter_by(event_action="payment.signature_invalid").count() == 0
 
 
-def test_halaman_audit_mendukung_filter_pencarian_dan_paginasi(client, app):
+def test_halaman_audit_hanya_menampilkan_aktivitas_dan_mendukung_filter(client, app):
     login_admin(client)
     with app.app_context():
         from app.utils import audit
         audit.catat("produk_dibuat", "product", 901, "Produk Audit Filter", commit=True)
-        audit.catat("midtrans_signature_invalid", "order", "ORD-UNKNOWN", "Signature invalid", actor_role="gateway", commit=True)
+        audit.catat("kategori_dibuat", "category", 7, "Kategori Lain", commit=True)
+        # baris lama (sebelum pemisahan) yang menyimpan sinyal keamanan di database tetap harus tersembunyi
+        db.session.add(AuditLog(action="login_gagal", event_action="auth.login.failed", event_category="authentication",
+                                outcome="failure", severity="medium", detail="Baris lama keamanan"))
+        db.session.commit()
 
     semua = client.get("/admin/audit")
-    assert semua.status_code == 200
-    assert b"Audit Log" in semua.data
-    filtered = client.get("/admin/audit?kategori=payment&severity=high&q=ORD-UNKNOWN")
-    assert filtered.status_code == 200
-    assert b"payment.signature_invalid" in filtered.data
-    assert b"Produk Audit Filter" not in filtered.data
+    assert semua.status_code == 200 and b"Audit Log" in semua.data
+    assert b"Produk Audit Filter" in semua.data
+    assert b"Baris lama keamanan" not in semua.data and b"auth.login.failed" not in semua.data
+    filtered = client.get("/admin/audit?kategori=administration&q=Kategori Lain")
+    assert b"Kategori Lain" in filtered.data and b"Produk Audit Filter" not in filtered.data
 
 
 def test_audit_log_tidak_dapat_diakses_customer(client):
@@ -89,7 +91,7 @@ def test_audit_jsonl_tidak_mencatat_transaksi_rollback(app, tmp_path):
     assert not target.exists()
 
 
-def test_akses_order_customer_lain_dicatat_sebagai_payment_anomaly(app, midtrans_ready):
+def test_akses_order_customer_lain_dicatat_sebagai_payment_anomaly(app, midtrans_ready, jsonl):
     pemilik, penyerobot = app.test_client(), app.test_client()
     daftar_dan_login(pemilik, email="owner-audit@test.local", nama="Pemilik Audit")
     address_id = buat_alamat(pemilik)
@@ -104,15 +106,12 @@ def test_akses_order_customer_lain_dicatat_sebagai_payment_anomaly(app, midtrans
     daftar_dan_login(penyerobot, email="other-audit@test.local", nama="Pengguna Lain")
     response = penyerobot.post(f"/customer/api/orders/{order_id}/midtrans")
     assert response.status_code == 404
-    with app.app_context():
-        row = AuditLog.query.filter_by(event_action="payment.unauthorized_access").one()
-        assert row.event_category == "payment"
-        assert row.severity == "high"
-        assert row.outcome == "blocked"
-        assert row.context_data["attempted_action"] == "read_payment_status"
+    event, = jsonl("payment.unauthorized_access")
+    assert event["event_category"] == "payment" and event["severity"] == "high" and event["outcome"] == "blocked"
+    assert event["context"]["attempted_action"] == "read_payment_status"
 
 
-def test_akses_bukti_pembayaran_customer_lain_ditandai_high(client, app, midtrans_ready):
+def test_akses_bukti_pembayaran_customer_lain_ditandai_high(client, app, midtrans_ready, jsonl):
     daftar_dan_login(client, email="proof-owner@test.local", nama="Pemilik Bukti")
     address_id = buat_alamat(client)
     created = client.post("/customer/api/orders", json={
@@ -131,12 +130,10 @@ def test_akses_bukti_pembayaran_customer_lain_ditandai_high(client, app, midtran
     daftar_dan_login(other, email="proof-other@test.local", nama="Pengguna Lain")
     response = other.get(f"/media/payments/{payment_id}")
     assert response.status_code == 403
-    with app.app_context():
-        rows = AuditLog.query.filter_by(event_action="payment.unauthorized_access").all()
-        row = next(item for item in rows if item.context_data.get("attempted_action") == "download_payment_proof")
-        assert row.severity == "high"
-        assert row.outcome == "blocked"
-        assert len(rows) == 1  # tidak dibuat lagi sebagai generic HTTP 403
+    rows = jsonl("payment.unauthorized_access")
+    row = next(item for item in rows if item["context"].get("attempted_action") == "download_payment_proof")
+    assert row["severity"] == "high" and row["outcome"] == "blocked"
+    assert len(rows) == 1  # tidak dibuat lagi sebagai generic HTTP 403
 
 def test_perubahan_profil_customer_dicatat_di_audit_log(client, app):
     email = "profil-audit@test.local"

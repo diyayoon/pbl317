@@ -51,6 +51,22 @@
     <description>Albis Antique: customer updated account profile or saved addresses.</description>
     <group>application_audit,customer_activity,</group>
   </rule>
+  <rule id="100550" level="10">
+    <if_sid>100500</if_sid>
+    <field name="event_action">^payment\.settled$</field>
+    <field name="context.total" type="pcre2">^([5-9]\d{6}|\d{8,})$</field>
+    <description>Albis Antique: payment of Rp$(context.total) or more settled for $(detail) (threshold Rp5,000,000).</description>
+    <group>high_value_payment,application_audit,</group>
+  </rule>
+
+  <rule id="100551" level="8">
+    <if_sid>100500</if_sid>
+    <field name="event_action">^order\.created$</field>
+    <field name="context.total" type="pcre2">^([5-9]\d{6}|\d{8,})$</field>
+    <description>Albis Antique: high-value order created, total Rp$(context.total) ($(detail)).</description>
+    <group>high_value_payment,application_audit,</group>
+  </rule>
+
   <rule id="100516" level="3">
     <if_sid>100500</if_sid>
     <field name="event_action" type="pcre2">^(order\.(created|cancelled)|review\.created|payment\.(proof_uploaded|transaction\.created|settled|cancelled|expired))$</field>
@@ -71,10 +87,31 @@
   </rule>
   <rule id="100519" level="3">
     <if_sid>100500</if_sid>
-    <field name="event_action" type="pcre2">^refund\.(requested|rejected|sent_to_gateway|confirmed)$</field>
+    <field name="event_action" type="pcre2">^refund\.(requested|rejected|sent_to_gateway|confirmed|manual_completed)$</field>
     <description>Albis Antique: refund lifecycle activity $(event_action).</description>
     <group>application_audit,payment_audit,refund_activity,</group>
   </rule>
+  <rule id="100540" level="8">
+    <if_sid>100500</if_sid>
+    <field name="event_action">^order\.held_for_review$</field>
+    <description>Albis Antique: high-value order $(target_id) held for admin verification (possible fraud).</description>
+    <group>fraud_review,application_security,</group>
+  </rule>
+
+  <rule id="100541" level="9">
+    <if_sid>100500</if_sid>
+    <field name="event_action">^admin\.order\.cancelled_suspected_fraud$</field>
+    <description>Albis Antique: admin cancelled order $(target_id) as suspected fraud.</description>
+    <group>fraud_review,application_security,</group>
+  </rule>
+
+  <rule id="100542" level="8">
+    <if_sid>100500</if_sid>
+    <field name="event_action">^refund\.manual_required$</field>
+    <description>Albis Antique: manual refund required for order $(detail); money must be returned outside Midtrans.</description>
+    <group>fraud_review,payment_audit,</group>
+  </rule>
+
   <rule id="100522" level="5">
     <if_sid>100500</if_sid>
     <field name="event_action" type="pcre2">^auth\.(email_verification\.(delivery_failed|failed)|password\.change_failed)$</field>
@@ -152,6 +189,13 @@
     <if_sid>100500</if_sid>
     <field name="event_action">^payment\.notification\.invalid_payload$</field>
     <description>Albis Antique: malformed or oversized Midtrans notification was rejected.</description>
+    <group>payment_anomaly,application_security,</group>
+  </rule>
+
+  <rule id="100535" level="10">
+    <if_sid>100500</if_sid>
+    <field name="event_action">^payment\.refund_chargeback_external$</field>
+    <description>Albis Antique: refund/chargeback reported by Midtrans outside the app flow for order $(target_id); shipping is blocked until reviewed.</description>
     <group>payment_anomaly,application_security,</group>
   </rule>
 
