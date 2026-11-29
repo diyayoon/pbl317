@@ -167,37 +167,215 @@ document.addEventListener('DOMContentLoaded', () => {
     /* ---------------- PESANAN ---------------- */
     let orders = [];
     function renderOrders() {
-        const body = element('adminOrdersBody'); if (!body) return;
-        const term = String(element('adminOrderSearch')?.value || '').trim().toLocaleLowerCase('id-ID');
-        const rows = orders.filter(o => `${o.orderNumber} ${o.nama} ${o.status}`.toLocaleLowerCase('id-ID').includes(term));
-        if (!rows.length) { barisKosong(body, 6, 'Belum ada pesanan yang cocok.'); return; }
-        body.replaceChildren();
-        rows.forEach(order => {
-            const row = make('tr');
-            const names = (order.items || []).map(i => `${i.nama} × ${i.jumlah}`).join(', ') || '—';
-            row.append(make('td', '', `#${order.orderNumber}`), make('td', '', order.nama), make('td', '', names), make('td', '', money(order.total)));
-            const st = make('td'); st.append(statusTag(order.status)); row.append(st);
-            const act = make('td');
+    const body = element('adminOrdersBody');
+    if (!body) return;
+
+    const term = String(
+        element('adminOrderSearch')?.value || ''
+    ).trim().toLocaleLowerCase('id-ID');
+
+    const rows = orders.filter(o =>
+        `${o.orderNumber} ${o.nama} ${o.status} ${o.alasanTahan || ''}`
+            .toLocaleLowerCase('id-ID')
+            .includes(term)
+    );
+
+    if (!rows.length) {
+        barisKosong(body, 6, 'Belum ada pesanan yang cocok.');
+        return;
+    }
+
+    body.replaceChildren();
+
+    rows.forEach(order => {
+        const row = make('tr');
+
+        const names = (order.items || [])
+            .map(i => `${i.nama} × ${i.jumlah}`)
+            .join(', ') || '—';
+
+        row.append(
+            make('td', '', `#${order.orderNumber}`),
+            make('td', '', order.nama),
+            make('td', '', names),
+            make('td', '', money(order.total))
+        );
+
+        // Kolom status pesanan.
+        const st = make('td');
+        st.append(statusTag(order.status));
+
+        if (order.ditahan) {
+            st.append(
+                make('span', 'admin-status is-pending', 'Perlu verifikasi')
+            );
+
+            if (order.alasanTahan) {
+                st.append(
+                    make(
+                        'div',
+                        'table-footnote',
+                        `Alasan: ${order.alasanTahan}`
+                    )
+                );
+            }
+        }
+
+        row.append(st);
+
+        // Kolom aksi.
+        const act = make('td');
+
+        if (order.ditahan) {
+            // Tombol verifikasi anti-fraud.
+            const verifikasi = make(
+                'button',
+                'btn btn-primary btn-sm',
+                'Verifikasi'
+            );
+
+            verifikasi.type = 'button';
+
+            verifikasi.addEventListener('click', async () => {
+                const catatan = window.prompt(
+                    'Masukkan catatan verifikasi (minimal 5 karakter):'
+                );
+
+                if (catatan === null) return;
+
+                verifikasi.disabled = true;
+
+                try {
+                    await kirim(
+                        `/admin/api/pesanan/${order.id}/verifikasi`,
+                        'POST',
+                        { catatan }
+                    );
+
+                    toast('Pesanan berhasil diverifikasi.');
+                    await muatOrders();
+                } catch (error) {
+                    toast(error.message, 'alert');
+                } finally {
+                    verifikasi.disabled = false;
+                }
+            });
+
+            // Tombol pembatalan karena dugaan penipuan.
+            const batalkan = make(
+                'button',
+                'btn btn-danger btn-sm',
+                'Batalkan mencurigakan'
+            );
+
+            batalkan.type = 'button';
+
+            batalkan.addEventListener('click', async () => {
+                const yakin = window.confirm(
+                    `Batalkan pesanan #${order.orderNumber} karena dugaan penipuan?`
+                );
+
+                if (!yakin) return;
+
+                const alasan = window.prompt(
+                    'Masukkan alasan pembatalan (minimal 10 karakter):'
+                );
+
+                if (alasan === null) return;
+
+                batalkan.disabled = true;
+
+                try {
+                    const hasil = await kirim(
+                        `/admin/api/pesanan/${order.id}/batalkan-curiga`,
+                        'POST',
+                        { alasan }
+                    );
+
+                    if (hasil.hasil === 'refund_dikirim') {
+                        toast('Refund berhasil diajukan ke Midtrans.');
+                    } else if (hasil.hasil === 'refund_manual') {
+                        toast('Refund manual memerlukan penyelesaian admin.');
+                    } else {
+                        toast('Pesanan berhasil dibatalkan.');
+                    }
+
+                    await muatOrders();
+                } catch (error) {
+                    toast(error.message, 'alert');
+                } finally {
+                    batalkan.disabled = false;
+                }
+            });
+
+            act.append(verifikasi, batalkan);
+        } else {
+            // Dropdown status untuk pesanan normal tetap dipertahankan.
             const opsi = NEXT[order.status] || [];
-            if (!opsi.length) act.append(make('span', 'table-footnote', order.status));
-            else {
+
+            if (!opsi.length) {
+                act.append(
+                    make('span', 'table-footnote', order.status)
+                );
+            } else {
                 const select = make('select', 'form-control');
-                select.setAttribute('aria-label', `Status pesanan ${order.orderNumber}`);
-                [order.status, ...opsi].forEach(s => { const o = make('option', '', s); o.value = s; select.append(o); });
+
+                select.setAttribute(
+                    'aria-label',
+                    `Status pesanan ${order.orderNumber}`
+                );
+
+                [order.status, ...opsi].forEach(s => {
+                    const option = make('option', '', s);
+                    option.value = s;
+                    select.append(option);
+                });
+
                 select.addEventListener('change', async () => {
                     if (select.value === order.status) return;
-                    if (select.value === 'Dibatalkan' && !window.confirm(`Batalkan pesanan #${order.orderNumber}? Stok akan dikembalikan.`)) { select.value = order.status; return; }
+
+                    if (
+                        select.value === 'Dibatalkan' &&
+                        !window.confirm(
+                            `Batalkan pesanan #${order.orderNumber}? Stok akan dikembalikan.`
+                        )
+                    ) {
+                        select.value = order.status;
+                        return;
+                    }
+
                     select.disabled = true;
-                    try { await kirim(`/admin/api/pesanan/${order.id}`, 'PATCH', { status: select.value }); toast('Status pesanan diperbarui.'); await muatOrders(); }
-                    catch (error) { select.value = order.status; toast(error.message, 'alert'); }
-                    finally { select.disabled = false; }
+
+                    try {
+                        await kirim(
+                            `/admin/api/pesanan/${order.id}`,
+                            'PATCH',
+                            { status: select.value }
+                        );
+
+                        toast('Status pesanan diperbarui.');
+                        await muatOrders();
+                    } catch (error) {
+                        select.value = order.status;
+                        toast(error.message, 'alert');
+                    } finally {
+                        select.disabled = false;
+                    }
                 });
+
                 act.append(select);
             }
-            row.append(act); body.append(row);
-        });
+        }
+
+        row.append(act);
+        body.append(row);
+    });
+}
+
+    async function muatOrders() {
+        orders = await api('/admin/api/pesanan');
+        renderOrders();
     }
-    async function muatOrders() { orders = await api('/admin/api/pesanan'); renderOrders(); }
 
     /* ---------------- PEMBAYARAN ---------------- */
     async function pembayaran() {
@@ -629,30 +807,93 @@ document.addEventListener('DOMContentLoaded', () => {
             );
             const actions = make('td', 'admin-user-actions-cell');
             if (item.status === 'Menunggu persetujuan') {
-                actions.append(tombol('Setujui & kirim', async () => {
+                actions.append(tombol('Setujui & kirim', 'button button-primary button-small', async () => {
                     const note = (window.prompt('Catatan admin (opsional):') || '').trim();
                     try { await kirim(`/admin/api/refund/${item.id}/tinjau`, 'POST', { aksi: 'setujui', catatan: note }); toast('Permintaan dikirim ke Midtrans. Sinkronkan sampai status dikonfirmasi.'); await daftarRefund(); }
                     catch (error) { toast(error.message, 'alert'); await daftarRefund(); }
                 }));
-                actions.append(tombol('Tolak', async () => {
+                actions.append(tombol('Tolak', 'button button-secondary button-small', async () => {
                     const note = (window.prompt('Alasan penolakan (minimal 5 karakter):') || '').trim();
                     if (note.length < 5) { toast('Alasan penolakan minimal 5 karakter.', 'alert'); return; }
                     try { await kirim(`/admin/api/refund/${item.id}/tinjau`, 'POST', { aksi: 'tolak', catatan: note }); toast('Permintaan refund ditolak.'); await daftarRefund(); }
                     catch (error) { toast(error.message, 'alert'); }
                 }));
             } else if (item.status === 'Diproses') {
-                actions.append(tombol('Sinkron status', async () => {
+                actions.append(tombol('Sinkron status', 'button button-secondary button-small', async () => {
                     try { await kirim(`/admin/api/refund/${item.id}/sinkron`, 'POST', {}); toast('Status diperbarui dari Midtrans.'); await daftarRefund(); }
                     catch (error) { toast(error.message, 'alert'); }
                 }));
-            } else if (item.status === 'Gagal') {
-                actions.append(tombol('Coba kirim ulang', async () => {
-                    if (!window.confirm('Coba ulang menggunakan refund_key yang sama?')) return;
-                    try { await kirim(`/admin/api/refund/${item.id}/tinjau`, 'POST', { aksi: 'setujui', catatan: 'Percobaan ulang oleh admin.' }); toast('Permintaan dikirim ulang.'); await daftarRefund(); }
-                    catch (error) { toast(error.message, 'alert'); await daftarRefund(); }
-                }));
+                       } else if (item.status === 'Gagal') {
+                actions.append(tombol(
+                    'Coba kirim ulang',
+                    'button button-secondary button-small',
+                    async () => {
+                        if (!window.confirm('Coba ulang menggunakan refund_key yang sama?')) return;
+
+                        try {
+                            await kirim(
+                                `/admin/api/refund/${item.id}/tinjau`,
+                                'POST',
+                                {
+                                    aksi: 'setujui',
+                                    catatan: 'Percobaan ulang oleh admin.'
+                                }
+                            );
+
+                            toast('Permintaan dikirim ulang.');
+                            await daftarRefund();
+                        } catch (error) {
+                            toast(error.message, 'alert');
+                            await daftarRefund();
+                        }
+                    }
+                ));
+
+            } else if (item.status === 'Perlu refund manual') {
+                actions.append(tombol(
+                    'Selesaikan refund manual',
+                    'button button-primary button-small',
+                    async () => {
+                        const note = (
+                            window.prompt(
+                                'Masukkan catatan bukti transfer (minimal 5 karakter):'
+                            ) || ''
+                        ).trim();
+
+                        if (note.length < 5) {
+                            toast('Catatan penyelesaian minimal 5 karakter.', 'alert');
+                            return;
+                        }
+
+                        if (!window.confirm(
+                            'Konfirmasi bahwa refund manual sudah benar-benar ditransfer?'
+                        )) return;
+
+                        try {
+                            await kirim(
+                                `/admin/api/refund/${item.id}/manual-selesai`,
+                                'POST',
+                                { catatan: note }
+                            );
+
+                            toast('Refund manual berhasil diselesaikan.');
+                            await daftarRefund();
+                        } catch (error) {
+                            toast(error.message, 'alert');
+                        }
+                    }
+                ));
+
             } else {
-                actions.append(make('span', 'field-hint', item.completed_at ? waktu(item.completed_at) : 'Tidak ada tindakan'));
+                actions.append(
+                    make(
+                        'span',
+                        'field-hint',
+                        item.completed_at
+                            ? waktu(item.completed_at)
+                            : 'Tidak ada tindakan'
+                    )
+                );
             }
             row.append(actions); body.append(row);
         });

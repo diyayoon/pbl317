@@ -42,3 +42,24 @@ def api_sinkron_refund(refund_id: int):
     except (ErrorRefund, ErrorMidtrans) as exc:
         db.session.rollback()
         return jsonify(error=getattr(exc, "pesan", str(exc))), getattr(exc, "kode", 502)
+
+@admin_bp.post("/api/refund/<int:refund_id>/manual-selesai")
+@admin_required
+def api_selesaikan_refund_manual(refund_id: int):
+    payload = request.get_json(silent=True) or {}
+
+    try:
+        row = LayananRefund.selesaikan_manual(
+            refund_id,
+            current_user,
+            str(payload.get("catatan", "")),
+        )
+
+        return jsonify(
+            message="Refund manual berhasil diselesaikan.",
+            refund=row.to_dict(),
+        )
+
+    except ErrorRefund as exc:
+        db.session.rollback()
+        return jsonify(error=exc.pesan), exc.kode
