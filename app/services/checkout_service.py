@@ -81,14 +81,40 @@ class LayananCheckout:
             subtotal += Decimal(product.price) * qty
         shipping = self.hitung_ongkir(subtotal)
         total = subtotal + shipping
+
+        # Anti-fraud: tahan pesanan jika total mencapai ambang verifikasi.
+        threshold = max(
+            0,
+            int(current_app.config.get("ORDER_REVIEW_THRESHOLD", 0) or 0)
+        )
+        review_required = threshold > 0 and total >= Decimal(threshold)
+
+        review_reason = None
+        if review_required:
+            nominal_format = f"{int(total):,}".replace(",", ".")
+            threshold_format = f"{threshold:,}".replace(",", ".")
+            review_reason = (
+                f"Total pesanan Rp{nominal_format} mencapai atau melebihi "
+                f"batas verifikasi Rp{threshold_format}."
+            )[:300]
+
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
         order_number = f"AA-{stamp}-{uuid4().hex[:8].upper()}"
         snapshot = address.to_dict()
         order = Order(
-            order_number=order_number, user_id=self.customer.id, status="Menunggu pembayaran",
-            payment_method=payment_method, subtotal=subtotal, shipping_cost=shipping, total=total,
-            recipient_name=address.penerima, recipient_phone=address.telepon,
-            shipping_address=address.ringkas, address_snapshot=snapshot,
+            order_number=order_number,
+            user_id=self.customer.id,
+            status="Menunggu pembayaran",
+            payment_method=payment_method,
+            subtotal=subtotal,
+            shipping_cost=shipping,
+            total=total,
+            recipient_name=address.penerima,
+            recipient_phone=address.telepon,
+            shipping_address=address.ringkas,
+            address_snapshot=snapshot,
+            review_required=review_required,
+            review_reason=review_reason,
         )
         db.session.add(order)
         db.session.flush()

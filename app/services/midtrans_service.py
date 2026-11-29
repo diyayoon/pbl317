@@ -157,7 +157,7 @@ class LayananMidtrans:
                 "Notifikasi settlement ulang untuk pesanan batal yang sudah ditandai perlu penanganan.",
                 actor_role="gateway", outcome="duplicate", severity="low", commit=True,
             )
-            return "perlu_penanganan"
+            return "perlu_penanganan" if order.ditahan else "lunas"
         payment.gateway_status = ts[:30]
         payment.gateway_payment_type = str(data.get("payment_type") or "")[:40] or None
         payment.gateway_transaction_id = str(data.get("transaction_id") or "")[:64] or None
@@ -174,17 +174,75 @@ class LayananMidtrans:
             hasil = "perlu_penanganan"
         elif ts in LUNAS or (ts == "capture" and fraud == "accept"):
             if order.status == "Menunggu pembayaran":
-                payment.status, payment.paid_at = "Disetujui", datetime.now(timezone.utc)
-                payment.review_note = f"Lunas via Midtrans ({payment.gateway_payment_type or 'online'})."
-                order.status = "Diproses"
-                audit.catat("midtrans_lunas", "order", order.id, order.order_number, actor_role="gateway")
-                if order.certificate_delivery is None:
-                    db.session.add(CertificateEmailDelivery(order=order, status="pending"))
-                hasil = "lunas"
-            else:   # dibayar setelah pesanan dibatalkan/kedaluwarsa: stok sudah dilepas, butuh keputusan admin
+                payment.status = "Disetujui"
                 payment.paid_at = datetime.now(timezone.utc)
-                payment.review_note = "Dibayar setelah pesanan dibatalkan; perlu penanganan admin (refund/aktifkan ulang)."
-                audit.catat("midtrans_bayar_setelah_batal", "order", order.id, order.order_number, actor_role="gateway", outcome="flagged", severity="high")
+
+                if order.ditahan:
+                    payment.review_note = (
+                        f"Lunas via Midtrans ({payment.gateway_payment_type or 'online'}). "
+                        "Pesanan masih ditahan untuk verifikasi admin."
+                    )
+
+                    audit.catat(
+                        "midtrans_lunas",
+                        "order",
+                        order.id,
+                        order.order_number,
+                        actor_role="gateway",
+                    )
+
+                    audit.catat(
+                        "pesanan_ditahan_pembayaran_lunas",
+                        "order",
+                        order.id,
+                        "Pembayaran berhasil, tetapi pesanan menunggu verifikasi anti-fraud.",
+                        actor_role="gateway",
+                        event_action="order.payment_received_while_held",
+                        category="commerce",
+                        outcome="flagged",
+                        severity="high",
+                    )
+
+                    # Jangan ubah status pesanan dan jangan kirim sertifikat dahulu.
+                    hasil = "perlu_penanganan"
+
+                else:
+                    payment.review_note = (
+                        f"Lunas via Midtrans ({payment.gateway_payment_type or 'online'})."
+                    )
+                    order.status = "Diproses"
+
+                    audit.catat(
+                        "midtrans_lunas",
+                        "order",
+                        order.id,
+                        order.order_number,
+                        actor_role="gateway",
+                    )
+
+                    if order.certificate_delivery is None:
+                        db.session.add(
+                            CertificateEmailDelivery(order=order, status="pending")
+                        )
+
+                    hasil = "lunas"
+
+            else:
+                # Pembayaran masuk setelah pesanan dibatalkan/kedaluwarsa.
+                payment.paid_at = datetime.now(timezone.utc)
+                payment.review_note = (
+                    "Dibayar setelah pesanan dibatalkan; perlu penanganan admin "
+                    "(refund/aktifkan ulang)."
+                )
+                audit.catat(
+                    "midtrans_bayar_setelah_batal",
+                    "order",
+                    order.id,
+                    order.order_number,
+                    actor_role="gateway",
+                    outcome="flagged",
+                    severity="high",
+                )
                 hasil = "perlu_penanganan"
         elif ts in GAGAL_BATAL and order.status == "Menunggu pembayaran":
             LayananPesanan.kembalikan_stok(order)
