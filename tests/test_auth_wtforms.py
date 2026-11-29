@@ -4,14 +4,21 @@ from app.models import AuditLog
 from tests.conftest import PASSWORD
 
 
-def test_login_menolak_email_tidak_valid_dengan_form_wtforms(client, app):
+def test_login_menolak_email_tidak_valid_dengan_form_wtforms(client, app, jsonl):
     response = client.post("/auth/login", data={"email": "bukan-email", "password": PASSWORD})
     assert response.status_code == 422
     assert b"Format email tidak valid" in response.data
+
+    events = jsonl("auth.login.failed")
+    assert len(events) == 1
+
+    event = events[0]
+    assert event["event_kind"] == "security"
+    assert event["outcome"] == "rejected"
+    assert event["context"]["reason"] == "invalid_input"
+
     with app.app_context():
-        event = AuditLog.query.filter_by(event_action="auth.login.failed").one()
-        assert event.outcome == "rejected"
-        assert event.context_data["reason"] == "invalid_input"
+        assert AuditLog.query.filter_by(event_action="auth.login.failed").count() == 0
 
 
 def test_register_menolak_konfirmasi_password_tidak_cocok(client):

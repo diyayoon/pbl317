@@ -49,6 +49,30 @@ def register_commands(app):
                        "(SMTPAuthenticationError 535 = App Password salah / 2-Step belum aktif; gaierror = tidak ada internet/DNS).")
             raise SystemExit(1)
 
+    @app.cli.command("uji-audit")
+    def uji_audit():
+        """Tulis satu event uji ke audit JSONL (untuk memastikan pipeline ke Wazuh Agent berjalan)."""
+        import json
+        import os
+        from pathlib import Path
+        from .utils import audit
+        path = app.config.get("AUDIT_LOG_FILE")
+        if not path:
+            raise click.ClickException("AUDIT_LOG_FILE belum diatur; event JSONL tidak ditulis.")
+        folder = Path(path).parent
+        if folder.exists() and not os.access(folder, os.W_OK):
+            raise click.ClickException(f"Folder {folder} tidak dapat ditulis oleh user aplikasi (uid {os.getuid()}).")
+        entri = audit.catat("uji_audit", "system", "selftest", "Uji pipeline audit -> Wazuh", actor_role="system", commit=True)
+        baris = ""
+        try:
+            baris = Path(path).read_text(encoding="utf-8").strip().splitlines()[-1]
+        except (OSError, IndexError):
+            pass
+        if entri.event_id not in baris:
+            raise click.ClickException(f"Event tersimpan di database tetapi TIDAK muncul di {path}. Periksa izin tulis folder.")
+        click.echo(f"PASS: event {entri.event_id} tertulis di {path}")
+        click.echo(json.dumps(json.loads(baris), ensure_ascii=False, indent=2)[:600])
+
     @app.cli.command("uji-midtrans")
     def uji_midtrans():
         """Coba Server Key ke SANDBOX Midtrans dengan satu transaksi uji (tanpa uang). Tidak menampilkan kunci."""

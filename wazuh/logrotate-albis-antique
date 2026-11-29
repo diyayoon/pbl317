@@ -1,0 +1,11 @@
+# Salin ke /etc/logrotate.d/albis-antique di host Docker.
+# Aplikasi membuka-menutup file di setiap penulisan (O_APPEND), jadi rotasi biasa aman tanpa copytruncate.
+/var/log/albis-antique/albis_audit.jsonl {
+    daily
+    rotate 30
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 10001 10001
+}

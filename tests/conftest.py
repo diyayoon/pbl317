@@ -1,3 +1,4 @@
+import json
 import pytest
 
 from app import buat_app
@@ -98,3 +99,28 @@ def midtrans_ready(app, monkeypatch):
 
     monkeypatch.setattr(ms, "_http", fake_http)
     return transaksi
+
+@pytest.fixture()
+def jsonl(app, tmp_path):
+    """Baca event JSONL aplikasi untuk kebutuhan pengujian audit."""
+    path = tmp_path / "audit.jsonl"
+    app.config["AUDIT_LOG_FILE"] = str(path)
+
+    def baca(event_action):
+        if not path.exists():
+            return []
+
+        events = []
+
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+
+            event = json.loads(line)
+
+            if event.get("event_action") == event_action:
+                events.append(event)
+
+        return events
+
+    return baca

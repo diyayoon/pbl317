@@ -24,10 +24,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let products = [];
     let apiReady = false;
-    let newImageFile = null;
-    let previewUrl = '';
-    let imageProcessing = false;
-    let imageSelectionVersion = 0;
+    const MAX_IMAGES = 5;
+    const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+    const MAX_CERT_BYTES = 4 * 1024 * 1024;
+    let existingImages = [];   // {id, url, alt, hapus}
+    let newImages = [];        // {file, url}
+    let primary = null;        // {type: 'existing'|'new', ref}
+    let certificateFile = null;
+    let imageProcessing = 0;
 
 
     const fieldIds = {
@@ -133,12 +137,14 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('productFormTitle').textContent = 'Tambah produk antik';
         document.getElementById('saveProductButton').textContent = 'Simpan produk';
         document.getElementById('saveProductButton').disabled = !apiReady;
-        document.getElementById('productImagePreview').replaceChildren();
-        document.getElementById('productImagePreview').hidden = true;
-        newImageFile = null;
-        imageSelectionVersion += 1;
-        imageProcessing = false;
-        clearPreviewUrl();
+        newImages.forEach(item => URL.revokeObjectURL(item.url));
+        existingImages = [];
+        newImages = [];
+        primary = null;
+        certificateFile = null;
+        imageProcessing = 0;
+        document.getElementById('productCertificateStatus').hidden = true;
+        renderGallery();
         clearErrors();
     }
 
@@ -152,32 +158,84 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('productId').value = String(product.id);
             document.getElementById('productFormTitle').textContent = 'Edit produk antik';
             document.getElementById('saveProductButton').textContent = 'Simpan perubahan';
-            showImagePreview(product.gambar || '', product.nama || 'produk');
+            existingImages = (product.gambar_list || []).map(img => ({
+                id: img.id, url: img.url, alt: img.alt || product.nama || 'produk', hapus: false,
+            }));
+            const utama = (product.gambar_list || []).find(img => img.utama);
+            primary = utama ? { type: 'existing', ref: utama.id } : null;
+            const status = document.getElementById('productCertificateStatus');
+            status.textContent = product.sertifikat_tersedia
+                ? 'Sertifikat sudah tersimpan. Pilih file baru hanya bila ingin menggantinya.'
+                : '';
+            status.hidden = !product.sertifikat_tersedia;
+            renderGallery();
         }
         showPanel(true);
     }
 
-    function clearPreviewUrl() {
-        if (previewUrl) URL.revokeObjectURL(previewUrl);
-        previewUrl = '';
+    function totalImages() {
+        return existingImages.filter(img => !img.hapus).length + newImages.length;
     }
 
-    function showImagePreview(source, name) {
-        const preview = document.getElementById('productImagePreview');
-        preview.replaceChildren();
-        preview.classList.remove('has-error');
-        preview.hidden = !source;
-        if (!source) return;
+    function ensurePrimary() {
+        const valid = primary && (
+            (primary.type === 'existing' && existingImages.some(img => img.id === primary.ref && !img.hapus))
+            || (primary.type === 'new' && newImages.includes(primary.ref))
+        );
+        if (valid) return;
+        const first = existingImages.find(img => !img.hapus);
+        if (first) primary = { type: 'existing', ref: first.id };
+        else primary = newImages.length ? { type: 'new', ref: newImages[0] } : null;
+    }
 
+    function galleryCard(url, alt, isPrimary, actions, removed = false) {
+        const card = make('div', `admin-gallery-item${isPrimary ? ' is-primary' : ''}${removed ? ' is-removed' : ''}`);
         const image = make('img');
-        image.src = source;
-        image.alt = `Pratinjau foto ${name}`;
+        image.src = url;
+        image.alt = alt;
         image.decoding = 'async';
-        image.addEventListener('error', () => {
-            preview.classList.add('has-error');
-        }, { once: true });
-        image.addEventListener('load', () => preview.classList.remove('has-error'), { once: true });
-        preview.append(image);
+        card.append(image);
+        if (isPrimary) card.append(make('span', 'admin-gallery-badge', 'Utama'));
+        if (removed) card.append(make('span', 'admin-gallery-badge admin-gallery-badge-hapus', 'Dihapus'));
+        const bar = make('div', 'admin-gallery-actions');
+        actions.forEach(([label, handler]) => {
+            const button = make('button', 'admin-gallery-button', label);
+            button.type = 'button';
+            button.addEventListener('click', handler);
+            bar.append(button);
+        });
+        card.append(bar);
+        return card;
+    }
+
+    function renderGallery() {
+        const gallery = document.getElementById('productGallery');
+        if (!gallery) return;
+        ensurePrimary();
+        gallery.replaceChildren();
+        existingImages.forEach(img => {
+            const isPrimary = !img.hapus && primary?.type === 'existing' && primary.ref === img.id;
+            const actions = img.hapus
+                ? [['Batalkan hapus', () => { img.hapus = false; renderGallery(); }]]
+                : [
+                    ...(isPrimary ? [] : [['Jadikan utama', () => { primary = { type: 'existing', ref: img.id }; renderGallery(); }]]),
+                    ['Hapus', () => { img.hapus = true; renderGallery(); }],
+                ];
+            gallery.append(galleryCard(img.url, img.alt, isPrimary, actions, img.hapus));
+        });
+        newImages.forEach(item => {
+            const isPrimary = primary?.type === 'new' && primary.ref === item;
+            const actions = [
+                ...(isPrimary ? [] : [['Jadikan utama', () => { primary = { type: 'new', ref: item }; renderGallery(); }]]),
+                ['Buang', () => {
+                    URL.revokeObjectURL(item.url);
+                    newImages = newImages.filter(entry => entry !== item);
+                    renderGallery();
+                }],
+            ];
+            gallery.append(galleryCard(item.url, `Pratinjau ${item.file.name}`, isPrimary, actions));
+        });
+        gallery.hidden = gallery.childElementCount === 0;
     }
 
     function formatPriceInput() {
@@ -370,7 +428,11 @@ document.addEventListener('DOMContentLoaded', () => {
             data.append(key, value === null || value === undefined ? '' : String(value));
         });
         if (oldProduct?.sumber_gambar) data.append('sumber_gambar', oldProduct.sumber_gambar);
-        if (newImageFile) data.append('gambar', newImageFile, newImageFile.name);
+        newImages.forEach(item => data.append('gambar', item.file, item.file.name));
+        existingImages.filter(img => img.hapus).forEach(img => data.append('hapus_gambar_ids', String(img.id)));
+        if (primary?.type === 'new') data.append('foto_utama_index', String(newImages.indexOf(primary.ref)));
+        if (primary?.type === 'existing' && oldProduct) data.append('foto_utama_id', String(primary.ref));
+        if (certificateFile) data.append('sertifikat', certificateFile, certificateFile.name);
         return data;
     }
 
@@ -411,50 +473,49 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.getElementById('productImage')?.addEventListener('change', async event => {
         const input = event.currentTarget;
-        const file = input.files?.[0];
-        const rawId = document.getElementById('productId').value;
-        const oldProduct = rawId
-            ? products.find(product => Number(product.id) === Number(rawId))
-            : null;
-        const version = ++imageSelectionVersion;
+        const files = Array.from(input.files || []);
+        input.value = '';
+        if (!files.length) return;
         const saveButton = document.getElementById('saveProductButton');
-
-        newImageFile = null;
-        imageProcessing = false;
-        saveButton.disabled = !apiReady;
-        clearPreviewUrl();
-        if (!file) {
-            showImagePreview(oldProduct?.gambar || '', oldProduct?.nama || 'produk');
-            return;
-        }
-
-        const extension = file.name.split('.').pop()?.toLowerCase();
-        const accepted = ['image/jpeg', 'image/png', 'image/webp'].includes(file.type)
-            || (!file.type && ['jpg', 'jpeg', 'png', 'webp'].includes(extension));
-        if (!accepted || file.size > 2 * 1024 * 1024) {
-            input.value = '';
-            showImagePreview(oldProduct?.gambar || '', oldProduct?.nama || 'produk');
-            showToast('Pilih JPG, PNG, atau WEBP dengan ukuran maksimal 2 MB.', 'alert');
-            return;
-        }
-
-        previewUrl = URL.createObjectURL(file);
-        showImagePreview(previewUrl, file.name);
-        imageProcessing = true;
-        saveButton.disabled = true;
-        try {
-            newImageFile = await buildImageFile(file);
-            if (version !== imageSelectionVersion) return;
-        } catch (error) {
-            if (version !== imageSelectionVersion) return;
-            newImageFile = file;
-            showToast('Foto akan diunggah tanpa kompresi tambahan.', 'status');
-        } finally {
-            if (version === imageSelectionVersion) {
-                imageProcessing = false;
-                saveButton.disabled = !apiReady;
+        const accepted = file => {
+            const extension = file.name.split('.').pop()?.toLowerCase();
+            return ['image/jpeg', 'image/png', 'image/webp'].includes(file.type)
+                || (!file.type && ['jpg', 'jpeg', 'png', 'webp'].includes(extension));
+        };
+        const rejected = [];
+        let tooMany = false;
+        for (const file of files) {
+            if (totalImages() + imageProcessing >= MAX_IMAGES) { tooMany = true; break; }
+            if (!accepted(file) || file.size > MAX_IMAGE_BYTES) { rejected.push(file.name); continue; }
+            imageProcessing += 1;
+            saveButton.disabled = true;
+            let processed = file;
+            try {
+                processed = await buildImageFile(file);
+            } catch (error) {
+                processed = file;
             }
+            imageProcessing -= 1;
+            newImages.push({ file: processed, url: URL.createObjectURL(processed) });
+            renderGallery();
         }
+        saveButton.disabled = !apiReady || imageProcessing > 0;
+        if (rejected.length) showToast(`Dilewati (harus JPG/PNG/WEBP, maks. 2 MB): ${rejected.join(', ')}`, 'alert');
+        if (tooMany) showToast(`Maksimal ${MAX_IMAGES} foto per produk.`, 'alert');
+    });
+
+    document.getElementById('productCertificate')?.addEventListener('change', event => {
+        const input = event.currentTarget;
+        const file = input.files?.[0] || null;
+        certificateFile = null;
+        if (!file) return;
+        const isPdf = file.type === 'application/pdf' || (!file.type && file.name.toLowerCase().endsWith('.pdf'));
+        if (!isPdf || file.size > MAX_CERT_BYTES) {
+            input.value = '';
+            showToast('Sertifikat harus berupa PDF dengan ukuran maksimal 4 MB.', 'alert');
+            return;
+        }
+        certificateFile = file;
     });
 
     form.addEventListener('submit', async event => {
@@ -463,7 +524,7 @@ document.addEventListener('DOMContentLoaded', () => {
             showToast('Sumber data belum siap. Perubahan belum disimpan.', 'alert');
             return;
         }
-        if (imageProcessing) {
+        if (imageProcessing > 0) {
             showToast('Tunggu sampai foto selesai diproses.', 'alert');
             return;
         }
