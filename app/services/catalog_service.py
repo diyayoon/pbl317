@@ -287,6 +287,7 @@ class CatalogService:
         image_urls: list[str] | None = None,
         primary_image_index: int | None = None,
         delete_image_ids: list[int] | None = None,
+        primary_image_id: int | None = None,
     ):
         legacy_single_image = image_urls is None and bool(image_url)
         urls = (
@@ -319,6 +320,10 @@ class CatalogService:
 
         if primary_image_index is not None:
             if not 0 <= primary_image_index < len(urls):
+                return None, {"gambar": "Pilihan foto utama tidak valid."}
+
+        if primary_image_id is not None:
+            if primary_image_index is not None or primary_image_id not in {image.id for image in retained_images}:
                 return None, {"gambar": "Pilihan foto utama tidak valid."}
 
         new_image = values.pop("image")
@@ -390,6 +395,8 @@ class CatalogService:
 
                 if primary_image_index is not None:
                     foto_utama = gambar_baru[primary_image_index]
+                elif primary_image_id is not None:
+                    foto_utama = next(image for image in retained_images if image.id == primary_image_id)
                 else:
                     foto_utama = next(
                         (image for image in semua_gambar if image.is_primary),

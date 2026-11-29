@@ -19,48 +19,9 @@ class KesalahanUploadProduk(ValueError):
         super().__init__(message)
         self.field = field
 
-_PESAN_UPLOAD_AMAN = {
-    "Foto produk harus diunggah sebagai berkas multipart/form-data.":
-        "Foto produk harus diunggah sebagai berkas multipart/form-data.",
-    "Sertifikat harus diunggah sebagai berkas multipart/form-data.":
-        "Sertifikat harus diunggah sebagai berkas multipart/form-data.",
-    "Maksimal 5 foto produk dapat diunggah.":
-        "Maksimal 5 foto produk dapat diunggah.",
-    "Pilihan foto utama tidak valid.":
-        "Pilihan foto utama tidak valid.",
-    "Pilihan foto utama tidak tersedia.":
-        "Pilihan foto utama tidak tersedia.",
-    "ID gambar yang ingin dihapus tidak valid.":
-        "ID gambar yang ingin dihapus tidak valid.",
-    "Daftar gambar yang dihapus mengandung ID duplikat.":
-        "Daftar gambar yang dihapus mengandung ID duplikat.",
-}
-
-
 def _detail_upload_aman(exc: KesalahanUploadProduk):
-    field = (
-        exc.field
-        if exc.field in {"gambar", "sertifikat"}
-        else "upload"
-    )
-
-    pesan_asli = exc.args[0] if exc.args else ""
-    pesan = _PESAN_UPLOAD_AMAN.get(pesan_asli)
-
-    if pesan is None:
-        if field == "sertifikat":
-            pesan = (
-                "File sertifikat tidak valid. "
-                "Pastikan berkas berupa PDF dan ukurannya sesuai ketentuan."
-            )
-        elif field == "gambar":
-            pesan = (
-                "File gambar tidak valid. "
-                "Periksa format dan ukuran berkas."
-            )
-        else:
-            pesan = "Data upload tidak valid."
-
+    field = exc.field if exc.field in {"gambar", "sertifikat"} else "upload"
+    pesan = exc.args[0] if exc.args and exc.args[0] else "Data upload tidak valid."
     return field, pesan
 
 def _hapus_file_produk(url: str | None) -> None:
@@ -238,7 +199,7 @@ def _baca_payload_produk():
                 current_app.config["PRODUCT_CERTIFICATE_MAX_BYTES"],
             )
 
-    except ValueError:
+    except ValueError as exc:
         for path in path_gambar:
             _hapus_upload_sementara(path)
 
@@ -249,17 +210,12 @@ def _baca_payload_produk():
             field,
         )
 
-        if field == "sertifikat":
-            pesan = (
-                "File sertifikat tidak valid. "
-                "Pastikan berkas berupa PDF dan ukurannya sesuai ketentuan."
-            )
-        else:
-            pesan = (
-                "File gambar tidak valid. "
-                "Periksa format dan ukuran berkas."
-            )
-
+        # Pesan berasal dari validator internal (teks statis tanpa data pengguna), aman ditampilkan ke admin.
+        pesan = str(exc) or (
+            "File sertifikat tidak valid. Pastikan berkas berupa PDF dan ukurannya sesuai ketentuan."
+            if field == "sertifikat"
+            else "File gambar tidak valid. Periksa format dan ukuran berkas."
+        )
         raise KesalahanUploadProduk(field, pesan) from None
 
     except Exception:
@@ -277,6 +233,19 @@ def _baca_payload_produk():
         primary_index,
         delete_ids,
     )
+
+_LABEL_PRODUK = {"nama": "nama", "kategori_id": "kategori", "harga": "harga", "stok": "stok", "era": "era", "asal": "asal",
+                 "kondisi": "kondisi", "material": "material", "keaslian": "keaslian", "deskripsi": "deskripsi"}
+
+
+def _snapshot_produk(p) -> dict:
+    """Nilai penting produk untuk catatan audit sebelum -> sesudah."""
+    return {
+        "nama": p.name, "kategori_id": p.category_id, "harga": int(p.price or 0), "stok": int(p.stock or 0),
+        "era": p.era, "asal": p.origin, "kondisi": p.condition, "material": p.material,
+        "keaslian": p.authenticity_status, "deskripsi": p.description or "",
+    }
+
 
 @admin_bp.get("/produk")
 @admin_required
@@ -365,7 +334,8 @@ def api_tambah_produk():
         "produk_dibuat",
         "product",
         product.id,
-        product.name,
+        f"{product.name}; harga {int(product.price or 0):,}; stok {product.stock}".replace(",", "."),
+        context={"harga": int(product.price or 0), "stok": int(product.stock or 0), "nama": product.name},
         commit=True,
     )
 
@@ -387,6 +357,8 @@ def api_ubah_produk(produk_id: int):
         return jsonify(error="Produk tidak ditemukan."), 404
 
     harga_lama = existing.harga
+    snapshot_lama = _snapshot_produk(existing)
+    sertifikat_ada_lama = bool(existing.certificate_path)
     sertifikat_lama = existing.certificate_path
 
     # Simpan ID dan URL gambar lama sebelum perubahan database.
@@ -431,6 +403,21 @@ def api_ubah_produk(produk_id: int):
             },
         ), 422
 
+    # Foto utama dapat dipilih dari foto lama yang dipertahankan (foto_utama_id) atau foto baru (foto_utama_index).
+    primary_id = None
+    primary_id_raw = (request.form.get("foto_utama_id") or "").strip() if request.mimetype == "multipart/form-data" else ""
+    if primary_id_raw:
+        try:
+            primary_id = int(primary_id_raw)
+        except ValueError:
+            primary_id = -1
+        if primary_id not in gambar_lama or primary_id in delete_ids or primary_index is not None:
+            bersihkan_upload()
+            return jsonify(
+                error="Pilihan foto utama tidak valid.",
+                errors={"gambar": "Pilihan foto utama tidak valid."},
+            ), 422
+
     image_urls = [
         f"/media/products/{path.name}"
         for path in gambar_baru
@@ -443,6 +430,7 @@ def api_ubah_produk(produk_id: int):
             image_url=image_urls[0] if image_urls else "",
             image_urls=image_urls,
             primary_image_index=primary_index,
+            primary_image_id=primary_id,
             delete_image_ids=sorted(delete_ids),
             certificate_path=(
                 str(sertifikat_baru.resolve())
@@ -470,11 +458,19 @@ def api_ubah_produk(produk_id: int):
         if Path(sertifikat_lama).resolve() != sertifikat_baru.resolve():
             _hapus_file_sertifikat(sertifikat_lama)
 
+    perubahan, ringkas = audit.selisih(snapshot_lama, _snapshot_produk(product), _LABEL_PRODUK)
+    if delete_ids or image_urls:
+        perubahan["foto"] = {"ditambah": len(image_urls), "dihapus": len(delete_ids)}
+        ringkas = "; ".join(x for x in (ringkas, f"foto +{len(image_urls)}/-{len(delete_ids)}") if x)
+    if sertifikat_baru:
+        perubahan["sertifikat"] = "diganti" if sertifikat_ada_lama else "ditambahkan"
+        ringkas = "; ".join(x for x in (ringkas, f"sertifikat {perubahan['sertifikat']}") if x)
     audit.catat(
         "produk_diubah",
         "product",
         product.id,
-        f"{product.name}; harga {harga_lama}->{product.harga}",
+        f"{product.name}: {ringkas or 'tanpa perubahan nilai'}",
+        context={"perubahan": perubahan, "nama": product.name},
         commit=True,
     )
 
@@ -538,6 +534,7 @@ def api_ubah_kategori(kategori_id: int):
     k = db.session.get(Category, kategori_id)
     if k is None:
         return jsonify(error="Kategori tidak ditemukan."), 404
+    kategori_lama = {"nama": k.name, "aktif": bool(k.is_active)}
     payload = request.form.to_dict() if request.mimetype == "multipart/form-data" else (request.get_json(silent=True) or {})
     foto = request.files.get("gambar")
     path = None
@@ -552,7 +549,9 @@ def api_ubah_kategori(kategori_id: int):
         if path and path.exists():
             path.unlink(missing_ok=True)
         return jsonify(error=str(exc)), 422
-    audit.catat("kategori_diubah", "category", k.id, k.name, commit=True)
+    perubahan, ringkas = audit.selisih(kategori_lama, {"nama": k.name, "aktif": bool(k.is_active)})
+    audit.catat("kategori_diubah", "category", k.id, f"{k.name}: {ringkas or 'tanpa perubahan nilai'}",
+                context={"perubahan": perubahan}, commit=True)
     return jsonify(message="Kategori diperbarui.", kategori=LayananKategori.daftar())
 
 

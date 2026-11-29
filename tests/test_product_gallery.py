@@ -84,3 +84,40 @@ def test_backend_menolak_total_foto_lebih_dari_lima(client, app, tmp_path):
     assert response.status_code == 422
     assert "maksimal 5" in response.get_json()["error"].lower()
     assert not (tmp_path / "products").exists() or not list((tmp_path / "products").glob("*"))
+
+
+def test_foto_utama_dapat_dipindah_ke_foto_lama_tanpa_upload(client, app, tmp_path):
+    app.config["PRODUCT_UPLOAD_FOLDER"] = str(tmp_path / "products")
+    login_admin(client)
+    data = MultiDict(_payload().items())
+    data.add("gambar", (_jpeg(b"a"), "a.jpg", "image/jpeg"))
+    data.add("gambar", (_jpeg(b"b"), "b.jpg", "image/jpeg"))
+    product = client.post("/admin/api/produk", data=data, content_type="multipart/form-data").get_json()["product"]
+    kedua = product["gambar_list"][1]
+    assert product["gambar_list"][0]["utama"] is True
+
+    update = MultiDict(_payload().items())
+    update.add("foto_utama_id", str(kedua["id"]))
+    r = client.put(f"/admin/api/produk/{product['id']}", data=update, content_type="multipart/form-data")
+    assert r.status_code == 200, r.get_json()
+    assert [i["utama"] for i in r.get_json()["product"]["gambar_list"]] == [False, True]
+
+    salah = MultiDict(_payload().items())
+    salah.add("foto_utama_id", "99999")
+    assert client.put(f"/admin/api/produk/{product['id']}", data=salah, content_type="multipart/form-data").status_code == 422
+    hapus_utama = MultiDict(_payload().items())
+    hapus_utama.add("hapus_gambar_ids", str(kedua["id"]))
+    hapus_utama.add("foto_utama_id", str(kedua["id"]))      # foto yang dihapus tidak boleh jadi utama
+    assert client.put(f"/admin/api/produk/{product['id']}", data=hapus_utama, content_type="multipart/form-data").status_code == 422
+
+
+def test_pesan_error_upload_spesifik_dan_file_dibersihkan(client, app, tmp_path):
+    app.config["PRODUCT_UPLOAD_FOLDER"] = str(tmp_path / "products")
+    login_admin(client)
+    data = MultiDict(_payload().items())
+    data.add("gambar", (_jpeg(b"ok"), "ok.jpg", "image/jpeg"))
+    data.add("gambar", (BytesIO(b"bukan gambar"), "palsu.jpg", "image/jpeg"))
+    r = client.post("/admin/api/produk", data=data, content_type="multipart/form-data")
+    assert r.status_code == 422
+    assert "tidak cocok" in r.get_json()["errors"]["gambar"]            # alasan jelas, bukan pesan generik
+    assert not list((tmp_path / "products").glob("*"))                    # foto valid sebelumnya ikut dibersihkan
