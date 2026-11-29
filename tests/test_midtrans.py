@@ -203,12 +203,34 @@ def test_notifikasi_tanpa_token_csrf_tetap_diterima_saat_csrf_aktif(app, client,
 
 def test_expire_membatalkan_pesanan_dan_mengembalikan_stok(app, client, mid):
     daftar_dan_login(client)
+
     with app.app_context():
         awal = db.session.get(Product, 1).stock
+
     order = _pesan(client)
     assert _keadaan(app, order["id"])[2] == awal - 1
+
+    # Notifikasi expire pertama mengembalikan stok.
     _kirim_notif(app.test_client(), mid, order, status="expire")
-    assert _keadaan(app, order["id"]) == ("Dibatalkan", "Kedaluwarsa", awal)
+
+    assert _keadaan(app, order["id"]) == (
+        "Dibatalkan", "Kedaluwarsa", awal
+    )
+
+    with app.app_context():
+        row = db.session.get(Order, order["id"])
+        assert row.stock_returned is True
+
+    # Notifikasi expire duplikat tidak boleh mengembalikan stok lagi.
+    _kirim_notif(app.test_client(), mid, order, status="expire")
+
+    assert _keadaan(app, order["id"]) == (
+        "Dibatalkan", "Kedaluwarsa", awal
+    )
+
+    with app.app_context():
+        row = db.session.get(Order, order["id"])
+        assert row.stock_returned is True
 
 
 def test_bayar_setelah_pesanan_dibatalkan_ditandai_untuk_admin(app, client, mid):

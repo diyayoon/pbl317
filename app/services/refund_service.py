@@ -93,6 +93,308 @@ class LayananRefund:
         db.session.commit()
         return refund
 
+    @classmethod
+    def batalkan_mencurigakan(
+        cls,
+        order_id: int,
+        admin,
+        alasan: str,
+    ) -> dict:
+        """Batalkan pesanan mencurigakan dan tentukan mekanisme refund."""
+
+        alasan = " ".join((alasan or "").split())
+
+        if len(alasan) < 10:
+            raise ErrorRefund(
+                "Alasan pembatalan minimal 10 karakter."
+            )
+
+        if len(alasan) > 500:
+            raise ErrorRefund(
+                "Alasan pembatalan maksimal 500 karakter."
+            )
+
+        if not midtrans_service.aktif():
+            raise ErrorRefund("Layanan Midtrans belum dikonfigurasi.", 503)
+
+        order = db.session.scalar(
+            select(Order)
+            .where(Order.id == order_id)
+            .with_for_update()
+        )
+
+        if order is None:
+            raise ErrorRefund("Pesanan tidak ditemukan.", 404)
+
+        if order.status not in {"Menunggu pembayaran", "Diproses"}:
+            raise ErrorRefund(
+                "Pesanan sudah dikirim, dibatalkan, atau tidak dapat dibatalkan.",
+                409,
+            )
+
+        if order.payment_method != "Midtrans" or order.payment is None:
+            raise ErrorRefund(
+                "Pembatalan mencurigakan hanya tersedia untuk pesanan Midtrans.",
+                409,
+            )
+
+        refund_aktif = db.session.scalar(
+            select(RefundRequest.id).where(
+                RefundRequest.order_id == order.id,
+                RefundRequest.status.in_(
+                    STATUS_AKTIF | {"Perlu refund manual"}
+                ),
+            ).limit(1)
+        )
+
+        if refund_aktif:
+            raise ErrorRefund(
+                "Pesanan sudah memiliki proses refund yang aktif.",
+                409,
+            )
+
+        payment = order.payment
+        sudah_dibayar = (
+            payment.status == "Disetujui"
+            or payment.paid_at is not None
+        )
+
+        # SKENARIO 1: Pesanan belum dibayar.
+        if not sudah_dibayar:
+            endpoint = (
+                f"{midtrans_service._basis()[1]}"
+                f"/v2/{order.order_number}/cancel"
+            )
+
+            try:
+                code, result = midtrans_service._http(
+                    "POST",
+                    endpoint,
+                )
+            except ErrorMidtrans as exc:
+                raise ErrorRefund(exc.pesan, exc.kode) from exc
+
+            result = result or {}
+
+            if (
+                code not in (200, 201, 202)
+                or not str(result.get("status_code", "200")).startswith("2")
+            ):
+                raise ErrorRefund(
+                    "Midtrans belum berhasil membatalkan transaksi.",
+                    502 if code >= 500 else 409,
+                )
+
+            LayananPesanan.kembalikan_stok(order)
+
+            order.status = "Dibatalkan"
+            payment.status = "Dibatalkan"
+            payment.review_note = (
+                "Pesanan dibatalkan admin karena dugaan penipuan."
+            )
+
+            audit.catat(
+                "pesanan_dibatalkan_curiga",
+                "order",
+                order.id,
+                alasan,
+                actor=admin,
+                event_action="admin.order.cancelled_suspected_fraud",
+                category="administration",
+                outcome="success",
+                severity="high",
+            )
+
+            db.session.commit()
+
+            return {
+                "hasil": "dibatalkan",
+                "order": order.to_dict(),
+            }
+
+        # SKENARIO 2 dan 3: Pembayaran sudah diterima.
+        # Verifikasi status dan nominal langsung ke Midtrans.
+        try:
+            gateway = midtrans_service.LayananMidtrans.ambil_status(
+                order.order_number
+            )
+        except ErrorMidtrans as exc:
+            raise ErrorRefund(exc.pesan, exc.kode) from exc
+
+        try:
+            jumlah = Decimal(str(gateway.get("gross_amount")))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ErrorRefund(
+                "Jumlah transaksi dari Midtrans tidak valid.",
+                502,
+            ) from exc
+
+        if jumlah != Decimal(order.total):
+            raise ErrorRefund(
+                "Jumlah transaksi Midtrans tidak cocok dengan pesanan.",
+                409,
+            )
+
+        status_gateway = str(
+            gateway.get("transaction_status") or ""
+        )
+        tipe = str(
+            gateway.get("payment_type") or ""
+        ).strip().lower()
+        fraud = str(gateway.get("fraud_status") or "")
+
+        if status_gateway not in {"settlement", "capture"}:
+            raise ErrorRefund(
+                "Transaksi Midtrans belum berstatus lunas.",
+                409,
+            )
+
+        if status_gateway == "capture" and fraud != "accept":
+            raise ErrorRefund(
+                "Transaksi belum lolos pemeriksaan fraud Midtrans.",
+                409,
+            )
+
+        payment.gateway_status = status_gateway
+        payment.gateway_payment_type = tipe[:40] or None
+        payment.gateway_transaction_id = (
+            str(gateway.get("transaction_id") or "")[:64]
+            or payment.gateway_transaction_id
+        )
+
+        if payment.paid_at is None:
+            payment.paid_at = datetime.now(timezone.utc)
+
+        # SKENARIO 2: Pembayaran dapat direfund otomatis.
+        refund_otomatis = (
+            status_gateway == "settlement" and tipe in METODE_REFUND
+        ) or (
+            status_gateway == "capture" and tipe == "credit_card"
+        )
+
+        refund = RefundRequest(
+            order_id=order.id,
+            user_id=order.user_id,
+            reason=alasan,
+            amount=order.total,
+            status="Diproses" if refund_otomatis else "Perlu refund manual",
+            refund_key=f"RF-{order.order_number}-{secrets.token_hex(4)}",
+            gateway_status=status_gateway,
+            gateway_payment_type=tipe[:40],
+            reviewed_by=admin.id,
+            reviewed_at=datetime.now(timezone.utc),
+        )
+
+        db.session.add(refund)
+        db.session.flush()
+
+        audit.catat(
+            "pesanan_dibatalkan_curiga",
+            "order",
+            order.id,
+            alasan,
+            actor=admin,
+            event_action="admin.order.cancelled_suspected_fraud",
+            category="administration",
+            outcome="flagged",
+            severity="high",
+        )
+
+        if refund_otomatis:
+            payment.review_note = (
+                "Pembatalan karena dugaan penipuan. Refund telah diajukan "
+                "ke Midtrans dan menunggu konfirmasi akhir."
+            )
+
+            refund.admin_note = (
+                "Refund otomatis diajukan ke Midtrans; "
+                "menunggu konfirmasi akhir."
+            )
+
+            db.session.commit()
+
+            try:
+                result = cls._kirim_ke_midtrans(refund)
+            except ErrorMidtrans as exc:
+                refund.status = "Gagal"
+                refund.admin_note = (
+                    f"Pengiriman refund gagal: {exc.pesan}"
+                )[:500]
+
+                audit.catat(
+                    "refund_gateway_gagal",
+                    "refund",
+                    refund.id,
+                    type(exc).__name__,
+                    actor=admin,
+                )
+
+                db.session.commit()
+                raise ErrorRefund(exc.pesan, exc.kode) from exc
+
+            refund.gateway_status = str(
+                result.get("transaction_status")
+                or result.get("status_message")
+                or "request_accepted"
+            )[:40]
+
+            refund.gateway_refund_id = str(
+                result.get("refund_chargeback_id")
+                or result.get("transaction_id")
+                or ""
+            )[:100] or None
+
+            audit.catat(
+                "refund_dikirim_ke_gateway",
+                "refund",
+                refund.id,
+                refund.gateway_status,
+                actor=admin,
+            )
+
+            db.session.commit()
+
+            return {
+                "hasil": "refund_dikirim",
+                "order": order.to_dict(),
+                "refund": refund.to_dict(),
+            }
+
+        # SKENARIO 3: Virtual account atau metode yang membutuhkan
+        # pengembalian dana secara manual.
+        refund.admin_note = (
+            "Refund manual diperlukan. Menunggu konfirmasi "
+            "transfer dari admin."
+        )
+
+        LayananPesanan.kembalikan_stok(order)
+
+        order.status = "Dibatalkan"
+        payment.review_note = (
+            "Pesanan dibatalkan karena dugaan penipuan. "
+            "Pembayaran diterima dan memerlukan refund manual."
+        )
+
+        audit.catat(
+            "refund_manual_diperlukan",
+            "refund",
+            refund.id,
+            alasan,
+            actor=admin,
+            event_action="refund.manual_required",
+            category="payment",
+            outcome="flagged",
+            severity="high",
+        )
+
+        db.session.commit()
+
+        return {
+            "hasil": "refund_manual",
+            "order": order.to_dict(),
+            "refund": refund.to_dict(),
+        }
+
     @staticmethod
     def daftar_admin() -> list[dict]:
         rows = db.session.scalars(
@@ -169,6 +471,90 @@ class LayananRefund:
         refund.gateway_refund_id = str(result.get("refund_chargeback_id") or result.get("transaction_id") or "")[:100] or None
         refund.admin_note = catatan or "Permintaan dikirim ke Midtrans; menunggu konfirmasi akhir gateway."
         audit.catat("refund_dikirim_ke_gateway", "refund", refund.id, refund.gateway_status, actor=admin)
+        db.session.commit()
+        return refund
+
+    @classmethod
+    def selesaikan_manual(
+        cls,
+        refund_id: int,
+        admin,
+        catatan: str,
+    ) -> RefundRequest:
+        """Konfirmasi bahwa admin telah menyelesaikan refund secara manual."""
+
+        catatan = " ".join((catatan or "").split())
+
+        if len(catatan) < 5:
+            raise ErrorRefund(
+                "Catatan penyelesaian refund minimal 5 karakter."
+            )
+
+        if len(catatan) > 500:
+            raise ErrorRefund(
+                "Catatan penyelesaian refund maksimal 500 karakter."
+            )
+
+        refund = db.session.scalar(
+            select(RefundRequest)
+            .where(RefundRequest.id == refund_id)
+            .with_for_update()
+        )
+
+        if refund is None:
+            raise ErrorRefund("Permintaan refund tidak ditemukan.", 404)
+
+        if refund.status == "Berhasil":
+            raise ErrorRefund(
+                "Refund ini sudah diselesaikan sebelumnya.",
+                409,
+            )
+
+        if refund.status != "Perlu refund manual":
+            raise ErrorRefund(
+                "Refund ini tidak sedang menunggu penyelesaian manual.",
+                409,
+            )
+
+        order = refund.order
+        payment = order.payment if order else None
+
+        if order is None or payment is None:
+            raise ErrorRefund(
+                "Data pesanan atau pembayaran tidak ditemukan.",
+                404,
+            )
+
+        if order.status != "Dibatalkan" or payment.status != "Disetujui":
+            raise ErrorRefund(
+                "Status pesanan atau pembayaran sudah berubah.",
+                409,
+            )
+
+        # Stok sudah dikembalikan saat pembatalan mencurigakan.
+        # Jangan mengembalikannya lagi di tahap ini.
+        refund.status = "Berhasil"
+        refund.completed_at = datetime.now(timezone.utc)
+        refund.admin_note = catatan
+
+        order.status = "Direfund"
+        payment.status = "Direfund"
+        payment.review_note = (
+            "Pengembalian dana manual telah dikonfirmasi oleh admin."
+        )
+
+        audit.catat(
+            "refund_manual_selesai",
+            "refund",
+            refund.id,
+            catatan,
+            actor=admin,
+            event_action="refund.manual_completed",
+            category="payment",
+            outcome="success",
+            severity="medium",
+        )
+
         db.session.commit()
         return refund
 

@@ -44,6 +44,23 @@ def api_create_order():
         quantity = int(payload.get("quantity", 1))
         order = LayananCheckout(current_user).buat_pesanan(address_id, str(payload.get("payment_method", "")), direct_id, quantity)
         audit.catat("pesanan_dibuat", "order", order.id, f"{order.order_number} total={int(order.total)}", commit=True)
+        # Catat event khusus jika pesanan ditahan untuk verifikasi anti-fraud.
+        if order.ditahan:
+            audit.catat(
+                "pesanan_ditahan_verifikasi",
+                "order",
+                order.id,
+                order.review_reason or "Pesanan memerlukan verifikasi admin.",
+                event_action="order.held_for_review",
+                category="commerce",
+                outcome="flagged",
+                severity="high",
+                context={
+                    "order_number": order.order_number,
+                    "review_required": True,
+                },
+                commit=True,
+            )
         # Begitu order disimpan, langsung siapkan URL Snap; customer tidak perlu membuka riwayat dulu.
         redirect_url = LayananMidtrans.buat_transaksi(order)
         return jsonify(message="Lanjutkan pembayaran melalui Midtrans.", order=order.to_dict(), redirectUrl=redirect_url), 201

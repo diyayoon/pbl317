@@ -96,6 +96,8 @@ class Config:
 
     # Aturan bisnis
     ORDER_PAYMENT_TTL_JAM = _int("ORDER_PAYMENT_TTL_JAM", 24)
+    # Anti-fraud: batas nominal pesanan yang wajib diverifikasi admin.
+    ORDER_REVIEW_THRESHOLD = _int("ORDER_REVIEW_THRESHOLD", 0)
     # Kedaluwarsa pesanan dijalankan berkala di dalam aplikasi (detik; 0 = nonaktif, pakai `flask expire-orders` terjadwal).
     ORDER_EXPIRE_INTERVAL_DETIK = _int("ORDER_EXPIRE_INTERVAL_DETIK", 60)
     # Ongkir tarif tetap (rupiah). SHIPPING_FREE_ABOVE > 0: gratis ongkir bila subtotal mencapai nilai itu.

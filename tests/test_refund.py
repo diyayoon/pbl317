@@ -97,6 +97,18 @@ def test_admin_approve_refund_then_sync_confirms_and_returns_stock(app, client, 
     with app.app_context():
         row = db.session.get(Order, order["id"])
         assert row.status == "Direfund" and row.payment.status == "Direfund"
+        assert row.stock_returned is True
+        assert db.session.get(Product, 1).stock == stock_before + 1
+    ulang = admin.post(
+        f"/admin/api/refund/{refund_id}/sinkron",
+        json={}
+    )
+
+    assert ulang.status_code == 200
+
+    with app.app_context():
+        row = db.session.get(Order, order["id"])
+        assert row.stock_returned is True
         assert db.session.get(Product, 1).stock == stock_before + 1
 
 

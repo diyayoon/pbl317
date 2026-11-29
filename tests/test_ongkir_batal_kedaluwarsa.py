@@ -7,6 +7,7 @@ from app.extensions import db
 from app.models import Order, Product
 from app.services import midtrans_service as ms
 from tests.conftest import buat_alamat, daftar_dan_login, login_admin
+from app.services.order_service import LayananPesanan
 
 
 def _pesan(client, metode="Midtrans", qty=1):
@@ -71,9 +72,68 @@ def test_pelanggan_membatalkan_pesanan_sendiri_dan_stok_kembali(app, client, mid
     with app.app_context():
         row = db.session.get(Order, o["id"])
         assert row.status == "Dibatalkan" and row.payment.status == "Dibatalkan"
+        assert row.stock_returned is True
     assert client.post(f"/customer/api/orders/{o['id']}/batal").status_code == 409     # tidak bisa dua kali
     assert _stok(app) == awal                                                          # stok tidak bertambah ganda
 
+def test_pengembalian_stok_hanya_dilakukan_satu_kali(app, client, midtrans_ready):
+    daftar_dan_login(client)
+
+    stok_awal = _stok(app)
+    order = _pesan(client)
+
+    assert _stok(app) == stok_awal - 1
+
+    with app.app_context():
+        row = db.session.get(Order, order["id"])
+
+        pertama = LayananPesanan.kembalikan_stok(row)
+
+        assert pertama is True
+        assert db.session.get(Product, 1).stock == stok_awal
+        assert row.stock_returned is True
+
+        db.session.commit()
+
+        row = db.session.get(Order, order["id"])
+
+        kedua = LayananPesanan.kembalikan_stok(row)
+
+        assert kedua is False
+        assert db.session.get(Product, 1).stock == stok_awal
+        assert row.stock_returned is True
+
+        db.session.commit()
+
+    assert _stok(app) == stok_awal
+
+def test_rollback_pengembalian_stok_membatalkan_stok_dan_penanda(
+    app, client, midtrans_ready
+):
+    daftar_dan_login(client)
+
+    stok_awal = _stok(app)
+    order = _pesan(client)
+
+    assert _stok(app) == stok_awal - 1
+
+    with app.app_context():
+        row = db.session.get(Order, order["id"])
+
+        berhasil = LayananPesanan.kembalikan_stok(row)
+
+        assert berhasil is True
+        assert db.session.get(Product, 1).stock == stok_awal
+        assert row.stock_returned is True
+
+        # Batalkan seluruh perubahan sebelum commit.
+        db.session.rollback()
+        db.session.expire_all()
+
+        row = db.session.get(Order, order["id"])
+
+        assert row.stock_returned is False
+        assert db.session.get(Product, 1).stock == stok_awal - 1
 
 def test_batal_membuka_kembali_kuota_pesanan_terbuka(app, client, midtrans_ready):
     daftar_dan_login(client)
