@@ -66,12 +66,13 @@ def api_verifikasi_penahanan(order_id: int):
             current_user,
             payload.get("catatan", ""),
         )
-    except LookupError as exc:
+    except LookupError:
         db.session.rollback()
-        return jsonify(error=str(exc)), 404
-    except ValueError as exc:
+        return jsonify(error="Pesanan tidak ditemukan."), 404
+
+    except ValueError:
         db.session.rollback()
-        return jsonify(error=str(exc)), 422
+        return jsonify(error="Permintaan tidak valid."), 422
 
     return jsonify(
         message="Pesanan berhasil diverifikasi.",
