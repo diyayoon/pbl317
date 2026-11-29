@@ -1,6 +1,10 @@
 """Application audit trail + JSONL event stream untuk Wazuh.
 
-Satu event dicatat ke PostgreSQL dan (setelah transaksi DB commit) ke file JSONL.
+Dua jenis event:
+- aktivitas  : jejak kerja yang penting (CRUD, status pesanan, refund, login berhasil, ...). Disimpan di PostgreSQL
+               (tampil di dashboard admin) dan ke file JSONL setelah transaksi DB commit.
+- keamanan   : sinyal serangan/penyalahgunaan (login gagal, rate limit, signature tidak valid, ...). HANYA ditulis
+               ke file JSONL untuk Wazuh; tidak disimpan di database dan tidak tampil di dashboard.
 Jangan pernah masukkan password, hash, token, cookie, Server Key, atau signature mentah.
 """
 from __future__ import annotations
@@ -22,6 +26,22 @@ from app.models import AuditLog
 from .network import client_ip
 
 _PENDING_KEY = "_albis_audit_jsonl_pending"
+
+# event_action yang merupakan sinyal serangan/penyalahgunaan -> hanya ke JSONL (Wazuh), bukan database.
+EVENT_KEAMANAN = frozenset({
+    "auth.login.failed", "auth.login.rate_limited",
+    "auth.register.failed", "auth.register.rate_limited",
+    "auth.email_verification.failed", "auth.access.denied", "auth.password.change_failed",
+    "file.upload.rejected",
+    "payment.signature_invalid", "payment.amount_mismatch", "payment.order_not_found",
+    "payment.notification.invalid_payload", "payment.notification.duplicate",
+    "payment.invalid_transition", "payment.manual_approval.blocked", "payment.unauthorized_access",
+})
+
+
+def jenis_event(tindakan: str) -> str:
+    return "security" if tindakan in EVENT_KEAMANAN else "activity"
+
 
 # action lama tetap dipertahankan untuk kompatibilitas, event_action baru konsisten untuk Wazuh.
 _ACTIONS = {
@@ -85,6 +105,13 @@ _ACTIONS = {
     "refund_gateway_gagal": ("payment", "refund.gateway_failed", "failure", "high"),
     "refund_dikirim_ke_gateway": ("payment", "refund.sent_to_gateway", "success", "info"),
     "refund_terkonfirmasi": ("payment", "refund.confirmed", "success", "info"),
+    "midtrans_balik_dana_eksternal": ("payment", "payment.refund_chargeback_external", "flagged", "high"),
+    "pesanan_ditahan_review": ("commerce", "order.held_for_review", "flagged", "high"),
+    "pesanan_diverifikasi": ("administration", "admin.order.review_verified", "success", "medium"),
+    "pesanan_dibatalkan_penipuan": ("administration", "admin.order.cancelled_suspected_fraud", "success", "high"),
+    "refund_manual_diperlukan": ("payment", "refund.manual_required", "flagged", "high"),
+    "refund_manual_selesai": ("payment", "refund.manual_completed", "success", "medium"),
+    "uji_audit": ("application", "system.audit.selftest", "success", "info"),
 }
 
 _SENSITIVE_KEYS = re.compile(r"password|passwd|secret|token|cookie|authorization|server.?key|signature|credential|session", re.I)
@@ -106,6 +133,30 @@ def _bersihkan_context(value, depth: int = 0):
     if value is None or isinstance(value, (bool, int, float)):
         return value
     return str(value).replace("\r", " ").replace("\n", " ")[:500]
+
+
+def selisih(lama: dict, baru: dict, label: dict | None = None) -> tuple[dict, str]:
+    """Bandingkan dua snapshot (dict) dan kembalikan (perubahan_terstruktur, ringkasan_teks).
+
+    perubahan = {"harga": {"dari": 1000000, "ke": 1200000}}; hanya field yang berubah yang disertakan.
+    Teks panjang (mis. deskripsi) tidak disalin utuh: dicatat sebagai "diubah".
+    """
+    label = label or {}
+    perubahan: dict = {}
+    teks = []
+    for kunci in baru:
+        dari, ke = lama.get(kunci), baru.get(kunci)
+        if dari == ke:
+            continue
+        nama = label.get(kunci, kunci)
+        if isinstance(dari, str) and isinstance(ke, str) and max(len(dari), len(ke)) > 80:
+            perubahan[nama] = {"dari": f"({len(dari)} karakter)", "ke": f"({len(ke)} karakter)"}
+            teks.append(f"{nama} diubah")
+            continue
+        perubahan[nama] = {"dari": dari, "ke": ke}
+        fmt = (lambda v: f"{v:,}".replace(",", ".")) if isinstance(dari, int) and isinstance(ke, int) and not isinstance(dari, bool) else str
+        teks.append(f"{nama} {fmt(dari)} → {fmt(ke)}")
+    return perubahan, "; ".join(teks)
 
 
 def _append_jsonl(path_value: str, payload: dict) -> None:
@@ -195,6 +246,7 @@ def catat(
     if not request_id:
         request_id = str(uuid4())
 
+    keamanan = tindakan in EVENT_KEAMANAN
     entry = AuditLog(
         event_id=event_id,
         event_category=kategori[:40],
@@ -213,13 +265,15 @@ def catat(
         context_data=_bersihkan_context(context or {}),
         created_at=created_at,
     )
-    db.session.add(entry)
+    if not keamanan:
+        db.session.add(entry)
 
     payload = {
         "timestamp": created_at.isoformat().replace("+00:00", "Z"),
         "app": "albis-antique",
         "event_id": event_id,
         "request_id": request_id,
+        "event_kind": jenis_event(tindakan),
         "event_category": kategori,
         "event_action": tindakan,
         "severity": tingkat,
@@ -233,7 +287,12 @@ def catat(
         "context": _bersihkan_context(context or {}),
     }
     path_value = current_app.config.get("AUDIT_LOG_FILE")
-    db.session().info.setdefault(_PENDING_KEY, []).append((path_value, payload))
+    if keamanan:
+        # Sinyal serangan: langsung ke JSONL (tidak menunggu/ikut transaksi DB, dan tidak disimpan di database).
+        if path_value:
+            _append_jsonl(path_value, payload)
+    else:
+        db.session().info.setdefault(_PENDING_KEY, []).append((path_value, payload))
 
     if commit:
         try:

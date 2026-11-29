@@ -5,6 +5,7 @@ from flask_login import current_user
 from app.extensions import db
 from app.models import Order, Payment
 from app.services.order_service import LayananPesanan
+from app.services.refund_service import LayananRefund, ErrorRefund
 from app.services.payment_service import LayananPembayaran
 from app.services.review_service import LayananUlasan
 from app.utils import audit
@@ -54,6 +55,46 @@ def api_ubah_status_pesanan(order_id: int):
     audit.catat("status_pesanan", "order", order.id, f"{order.order_number}: {lama} -> {order.status}", commit=True)
     return jsonify(message="Status pesanan diperbarui.", order=order.to_dict())
 
+@admin_bp.post("/api/pesanan/<int:order_id>/verifikasi")
+@admin_required
+def api_verifikasi_penahanan(order_id: int):
+    payload = request.get_json(silent=True) or {}
+
+    try:
+        order = LayananPesanan.verifikasi_penahanan(
+            order_id,
+            current_user,
+            payload.get("catatan", ""),
+        )
+    except LookupError:
+        db.session.rollback()
+        return jsonify(error="Pesanan tidak ditemukan."), 404
+
+    except ValueError:
+        db.session.rollback()
+        return jsonify(error="Permintaan tidak valid."), 422
+
+    return jsonify(
+        message="Pesanan berhasil diverifikasi.",
+        order=order.to_dict(),
+    )
+
+@admin_bp.post("/api/pesanan/<int:order_id>/batalkan-curiga")
+@admin_required
+def api_batalkan_pesanan_curiga(order_id: int):
+    payload = request.get_json(silent=True) or {}
+
+    try:
+        hasil = LayananRefund.batalkan_mencurigakan(
+            order_id,
+            current_user,
+            payload.get("alasan", ""),
+        )
+    except ErrorRefund as exc:
+        db.session.rollback()
+        return jsonify(error=exc.pesan), exc.kode
+
+    return jsonify(hasil)
 
 @admin_bp.get("/api/pembayaran")
 @admin_required

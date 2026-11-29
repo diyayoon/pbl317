@@ -6,6 +6,7 @@ from flask import flash, redirect, render_template, request, session, url_for
 from sqlalchemy import or_
 from flask_login import current_user, login_user
 from app.extensions import db
+from app.utils.audit import EVENT_KEAMANAN
 from app.models import AuditLog, User
 from app.services.account_service import LayananAkun
 from app.services.sesi_service import LayananSesi
@@ -26,7 +27,8 @@ def audit_log():
     except (TypeError, ValueError):
         page = 1
 
-    query = AuditLog.query
+    # Dashboard hanya menampilkan aktivitas; sinyal keamanan ada di Wazuh (baris lama di DB ikut disembunyikan).
+    query = AuditLog.query.filter(AuditLog.event_action.notin_(EVENT_KEAMANAN))
     if kategori in {"authentication", "authorization", "administration", "commerce", "payment", "application"}:
         query = query.filter(AuditLog.event_category == kategori)
     else:
@@ -55,12 +57,11 @@ def audit_log():
         page=page, per_page=25, error_out=False
     )
     hari_ini = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-    total = AuditLog.query.count()
-    aktivitas_admin = AuditLog.query.filter(AuditLog.event_category == "administration").count()
-    peringatan = AuditLog.query.filter(
-        AuditLog.severity.in_(["high", "critical"])
-    ).count()
-    hari_ini_total = AuditLog.query.filter(AuditLog.created_at >= hari_ini).count()
+    dasar = AuditLog.query.filter(AuditLog.event_action.notin_(EVENT_KEAMANAN))
+    total = dasar.count()
+    aktivitas_admin = dasar.filter(AuditLog.event_category == "administration").count()
+    peringatan = dasar.filter(AuditLog.severity.in_(["high", "critical"])).count()   # butuh perhatian admin (mis. pesanan ditahan)
+    hari_ini_total = dasar.filter(AuditLog.created_at >= hari_ini).count()
 
     return render_template(
         "admin/audit.html",

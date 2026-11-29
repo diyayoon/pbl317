@@ -318,10 +318,12 @@ def test_notifikasi_terlalu_besar_ditolak(app, client, mid):
     assert app.test_client().post("/midtrans/notifikasi", json=besar).status_code == 400
 
 
-def test_pembayaran_midtrans_tidak_bisa_disetujui_manual_oleh_admin(app, client, mid):
+def test_pembayaran_midtrans_tidak_bisa_disetujui_manual_oleh_admin(app, client, mid, jsonl):
     from app.models import AuditLog, Payment
+
     daftar_dan_login(client)
     order = _pesan(client, "Midtrans")
+
     with app.app_context():
         row = Order.query.filter_by(order_number=order["orderNumber"]).one()
         payment_id = row.payment.id
@@ -329,13 +331,30 @@ def test_pembayaran_midtrans_tidak_bisa_disetujui_manual_oleh_admin(app, client,
 
     admin = app.test_client()
     login_admin(admin)
-    response = admin.post(f"/admin/api/pembayaran/{payment_id}/tinjau", json={"aksi": "approve"})
+
+    response = admin.post(
+        f"/admin/api/pembayaran/{payment_id}/tinjau",
+        json={"aksi": "approve"}
+    )
+
     assert response.status_code == 422
     assert "tidak dapat" in response.get_json()["error"].lower()
+
     with app.app_context():
         payment = db.session.get(Payment, payment_id)
         row = db.session.get(Order, order_id)
+
         assert payment.status == "Menunggu pembayaran"
         assert row.status == "Menunggu pembayaran"
-        event = AuditLog.query.filter_by(event_action="payment.manual_approval.blocked").one()
-        assert event.severity == "high" and event.outcome == "rejected"
+
+        assert AuditLog.query.filter_by(
+            event_action="payment.manual_approval.blocked"
+        ).count() == 0
+
+    events = jsonl("payment.manual_approval.blocked")
+    assert len(events) == 1
+
+    event = events[0]
+    assert event["event_kind"] == "security"
+    assert event["severity"] == "high"
+    assert event["outcome"] == "rejected"
