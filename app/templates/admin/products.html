@@ -165,14 +165,29 @@
                         </div>
 
                         <div class="form-field form-lebar admin-form-span-12">
-                            <label for="productImage">Foto produk</label>
+                            <label for="productImage">Foto produk <span class="field-hint">(maksimal 5 foto, 2 MB per foto)</span></label>
                             <input
                                 class="form-control file-input"
                                 id="productImage"
                                 type="file"
                                 accept="image/jpeg,image/png,image/webp"
+                                multiple
                             >
-                            <div class="admin-image-preview" id="productImagePreview" hidden></div>
+                            <small class="field-error" data-product-error="gambar" hidden></small>
+                            <small class="field-error" data-product-error="hapus_gambar_ids" hidden></small>
+                            <div class="admin-gallery" id="productGallery" hidden></div>
+                        </div>
+
+                        <div class="form-field form-lebar admin-form-span-12">
+                            <label for="productCertificate">Sertifikat keaslian <span class="field-hint">(PDF, opsional, maks. 4 MB; dikirim ke pembeli setelah pembayaran)</span></label>
+                            <input
+                                class="form-control file-input"
+                                id="productCertificate"
+                                type="file"
+                                accept="application/pdf"
+                            >
+                            <small class="field-hint" id="productCertificateStatus" hidden></small>
+                            <small class="field-error" data-product-error="sertifikat" hidden></small>
                         </div>
                     </div>
 
