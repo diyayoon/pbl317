@@ -1403,9 +1403,6 @@
 
 
 /* Upload foto kategori di dashboard admin */
-.category-admin-preview { display: block; width: 72px; height: 72px; object-fit: cover; border: 1px solid var(--warna-garis); border-radius: 14px; box-shadow: 0 5px 16px rgba(57,127,168,.12); }
-.category-admin-preview[hidden] { display: none; }
-.category-admin-submit { align-self: end; }
 .category-admin-table-photo { width: 56px; height: 56px; display: block; object-fit: cover; border: 1px solid var(--warna-garis); border-radius: 12px; background: #f7fcfe; }
 
 
@@ -1535,11 +1532,16 @@
 .admin-image-preview.has-error { display: none; }
 
 /* Form kategori dan foto */
-.category-admin-form {
+.admin-inline-form.category-admin-form {
     grid-template-columns: minmax(190px, .9fr) minmax(280px, 1.5fr) auto;
-    align-items: end;
+    align-items: start;
     gap: 16px;
 }
+.admin-inline-form.category-admin-form > .form-field,
+.admin-inline-form.category-admin-form .form-control {
+    min-width: 0;
+}
+
 .category-upload-control { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .category-upload-control .file-input { flex: 1 1 240px; min-width: 0; }
 .category-admin-preview {
@@ -1654,7 +1656,7 @@ body.admin-dialog-open { overflow: hidden; }
     .admin-sales-status-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) {
-    .category-admin-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
+    .admin-inline-form.category-admin-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
     .category-admin-submit { grid-column: 2; }
     .admin-user-filters { width: 100%; }
 }
@@ -1666,7 +1668,7 @@ body.admin-dialog-open { overflow: hidden; }
     .admin-sales-bar-track { height: 130px; }
     .admin-sales-month-value { font-size: .55rem; }
     .admin-sales-month-label { font-size: .65rem; }
-    .category-admin-form { grid-template-columns: minmax(0, 1fr); }
+    .admin-inline-form.category-admin-form { grid-template-columns: minmax(0, 1fr); }
     .category-admin-submit { grid-column: 1; }
     .category-admin-submit .button { width: 100%; }
     .admin-user-filters { display: grid; grid-template-columns: minmax(0, 1fr); }
