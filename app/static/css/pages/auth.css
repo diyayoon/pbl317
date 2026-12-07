@@ -172,16 +172,6 @@ body.auth-page .auth-card-daftar {
 /* Footer halaman autentikasi menempel langsung ke bawah konten. */
 .halaman-penuh .site-footer { margin-top: 0; }
 
-/* Grid dua kolom untuk field registrasi; menjadi satu kolom di layar kecil. */
-.form-baris-dua {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
-}
-
-.form-baris-dua > .form-field,
-.auth-card form > .form-field { min-width: 0; }
-
 /* Pesan error di bawah kolom */
 .field-error {
     margin: 0;
