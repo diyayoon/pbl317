@@ -1,5 +1,8 @@
 import json
+import os
+
 import pytest
+from sqlalchemy.engine import make_url
 
 from app import buat_app
 from app.config import TestingConfig
@@ -7,6 +10,19 @@ from app.extensions import db
 from app.models import Category, Product, ProductImage, User
 
 PASSWORD = "PasswordPanjangBanget123"
+
+
+def _pastikan_db_uji_aman():
+    """drop_all() dipakai saat teardown: tolak database yang namanya bukan database uji."""
+    url = os.getenv("TEST_DATABASE_URL")
+    if url and not (make_url(url).database or "").endswith("_test"):
+        pytest.exit(
+            "TEST_DATABASE_URL harus menunjuk database berakhiran _test.",
+            returncode=2,
+        )
+
+
+_pastikan_db_uji_aman()
 
 
 @pytest.fixture()
