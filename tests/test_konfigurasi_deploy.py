@@ -60,3 +60,7 @@ def test_nginx_tidak_percaya_header_ip_dari_klien():
     isi = (RAIZ / "nginx" / "default.conf").read_text(encoding="utf-8")
     assert "set_real_ip_from" in isi
     assert "$http_cf_connecting_ip" not in isi
+
+def test_migrasi_env_tidak_membungkam_log_error():
+    isi = (RAIZ / "migrations" / "env.py").read_text(encoding="utf-8")
+    assert "disable_existing_loggers=False" in isi

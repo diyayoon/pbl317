@@ -42,9 +42,13 @@ def _http(metode: str, url: str, body: dict | None = None) -> tuple[int, dict]:
     header = {"Accept": "application/json", "Content-Type": "application/json",
               "Authorization": "Basic " + base64.b64encode(f"{kunci}:".encode()).decode()}
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, headers=header, method=metode)  # noqa: S310 (URL tetap dari konstanta)
+
+    if not url.startswith("https://"):
+        raise ValueError("URL Midtrans harus HTTPS.")
+
+    req = urllib.request.Request(url, data=data, headers=header, method=metode)  # nosec B310
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310
+        with urllib.request.urlopen(req, timeout=15) as resp:  # nosec B310
             return resp.status, json.loads(resp.read() or b"{}")
     except urllib.error.HTTPError as exc:
         try:
