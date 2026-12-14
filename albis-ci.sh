@@ -184,23 +184,81 @@ test_unit() {
     "$VENV_PYTHON" -m pip install -r requirements-dev.txt || return 1
     "$PIP_AUDIT_BIN" || return 1
     "$VENV_PYTHON" -m pytest -v || return 1
+}
 
-    # Migrasi hanya diuji terhadap PostgreSQL sementara yang disediakan CI.
-    # Jangan pernah mengarahkan MIGRATION_DATABASE_URL ke PostgreSQL production.
-    if [[ -n "${MIGRATION_DATABASE_URL:-}" ]]; then
-        export APP_ENV=development
-        export DATABASE_URL="$MIGRATION_DATABASE_URL"
-
-        "$VENV_PYTHON" -m flask --app run:app db heads || return 1
-        "$VENV_PYTHON" -m flask --app run:app db upgrade || return 1
-        "$VENV_PYTHON" -m flask --app run:app db current || return 1
-        "$VENV_PYTHON" -m flask --app run:app db downgrade "$MIGRATION_DOWN_REVISION" || return 1
-        "$VENV_PYTHON" -m flask --app run:app db upgrade || return 1
-        "$VENV_PYTHON" -m flask --app run:app db current || return 1
-    else
-        echo "INFO: validasi migrasi PostgreSQL dilewati; MIGRATION_DATABASE_URL belum diatur."
-        echo "Unit test tetap memakai TestingConfig dengan SQLite in-memory yang terisolasi."
+validasi_database_migrasi() {
+    if [[ -z "${MIGRATION_DATABASE_URL:-}" ]]; then
+        echo "ERROR: MIGRATION_DATABASE_URL belum diatur." >&2
+        return 1
     fi
+
+    if [[ "${CI_POSTGRES_DISPOSABLE:-}" != "true" ]]; then
+        echo "ERROR: Migration test hanya boleh menggunakan disposable PostgreSQL." >&2
+        return 1
+    fi
+
+    "$VENV_PYTHON" - <<'PY'
+import os
+import sys
+from urllib.parse import unquote, urlsplit
+
+url = os.environ.get("MIGRATION_DATABASE_URL", "")
+
+try:
+    parsed = urlsplit(url)
+    port = parsed.port
+except ValueError:
+    print("ERROR: Format URL migration database tidak valid.", file=sys.stderr)
+    sys.exit(1)
+
+valid = (
+    parsed.scheme == "postgresql+psycopg"
+    and parsed.hostname == "127.0.0.1"
+    and port == 5432
+    and unquote(parsed.username or "") == "ci"
+    and unquote(parsed.password or "") == "ci"
+    and parsed.path == "/albis_ci"
+    and not parsed.query
+    and not parsed.fragment
+)
+
+if not valid:
+    print(
+        "ERROR: Target database ditolak. "
+        "Hanya PostgreSQL disposable CI yang diizinkan.",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+
+print("Target database tervalidasi sebagai PostgreSQL disposable CI.")
+PY
+}
+
+migration_test() {
+    siapkan_venv || return 1
+
+    # Validasi dilakukan sebelum instalasi atau koneksi database.
+    validasi_database_migrasi || return 1
+
+    echo "Memasang dependency aplikasi untuk migration test..."
+    "$VENV_PYTHON" -m pip install --upgrade pip setuptools || return 1
+    "$VENV_PYTHON" -m pip install -r requirements.txt || return 1
+
+    export APP_ENV=development
+    export DATABASE_URL="$MIGRATION_DATABASE_URL"
+
+    echo "Menjalankan validasi migrasi PostgreSQL..."
+
+    "$VENV_PYTHON" -m flask --app run:app db heads || return 1
+    "$VENV_PYTHON" -m flask --app run:app db upgrade || return 1
+    "$VENV_PYTHON" -m flask --app run:app db current || return 1
+
+    "$VENV_PYTHON" -m flask --app run:app db downgrade "$MIGRATION_DOWN_REVISION" || return 1
+
+    "$VENV_PYTHON" -m flask --app run:app db upgrade || return 1
+    "$VENV_PYTHON" -m flask --app run:app db current || return 1
+
+    echo "PostgreSQL migration test berhasil."
 }
 
 build_image() {
@@ -295,11 +353,12 @@ for nama_stage in "$@"; do
         lint)   stage lint lint_code || exit 1 ;;
         dockerfile-lint) stage dockerfile-lint lint_dockerfiles || exit 1 ;;
         test)   stage test test_unit || exit 1 ;;
+        migration-test) stage migration-test migration_test || exit 1 ;;
         build)  stage build build_image || exit 1 ;;
         smoke)  stage smoke smoke_test || exit 1 ;;
         *)
             echo "Stage tidak dikenal: $nama_stage" >&2
-            echo "Gunakan: lint, dockerfile-lint, test, build, smoke" >&2
+            echo "Gunakan: lint, dockerfile-lint, test, migration-test, build, smoke" >&2
             exit 64
             ;;
     esac

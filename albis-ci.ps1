@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0, ValueFromRemainingArguments = $true)]
-    [ValidateSet('lint', 'dockerfile-lint', 'test', 'build', 'smoke')]
+    [ValidateSet('lint', 'dockerfile-lint', 'test', 'migration-test', 'build', 'smoke')]
     [string[]]$Stages = @()
 )
 
