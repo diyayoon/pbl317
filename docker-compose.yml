@@ -77,7 +77,7 @@ services:
       context: ./nginx
       dockerfile: Dockerfile
     ports:
-      - "${APP_HTTP_PORT:-8081}:80"
+      - "${APP_BIND_ADDR:-127.0.0.1}:${APP_HTTP_PORT:-8081}:80"
     depends_on:
       web:
         condition: service_healthy
