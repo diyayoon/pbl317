@@ -1,0 +1,151 @@
+name: Albis Antique - Promote Candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: "Full 40-character commit SHA from a successful main CI run"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: albis-promote-${{ inputs.candidate_sha }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate candidate reference
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Validate branch and commit SHA format
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "Promotion must be started from the main branch." >&2
+            exit 1
+          fi
+          if [[ ! "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "candidate_sha must be a full 40-character lowercase commit SHA." >&2
+            exit 1
+          fi
+
+  promote:
+    name: Promote immutable GHCR candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: validate
+    environment:
+      name: production
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Login to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Pull and verify smoke-tested candidate images
+        id: candidate
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        shell: bash
+        run: |
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          REPOSITORY="${GITHUB_REPOSITORY#*/}"
+          REPOSITORY="${REPOSITORY,,}"
+          WEB_IMAGE="ghcr.io/${OWNER}/${REPOSITORY}-web"
+          NGINX_IMAGE="ghcr.io/${OWNER}/${REPOSITORY}-nginx"
+          CANDIDATE_TAG="sha-${CANDIDATE_SHA}"
+
+          docker pull "$WEB_IMAGE:$CANDIDATE_TAG"
+          docker pull "$NGINX_IMAGE:$CANDIDATE_TAG"
+
+          WEB_REVISION="$(docker image inspect "$WEB_IMAGE:$CANDIDATE_TAG" --format='{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          NGINX_REVISION="$(docker image inspect "$NGINX_IMAGE:$CANDIDATE_TAG" --format='{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          if [[ "$WEB_REVISION" != "$CANDIDATE_SHA" || "$NGINX_REVISION" != "$CANDIDATE_SHA" ]]; then
+            echo "Candidate image revision labels do not match requested commit SHA." >&2
+            exit 1
+          fi
+
+          WEB_DIGEST_REF="$(docker image inspect "$WEB_IMAGE:$CANDIDATE_TAG" --format='{{index .RepoDigests 0}}')"
+          NGINX_DIGEST_REF="$(docker image inspect "$NGINX_IMAGE:$CANDIDATE_TAG" --format='{{index .RepoDigests 0}}')"
+          [[ "$WEB_DIGEST_REF" == "${WEB_IMAGE}@sha256:"* ]]
+          [[ "$NGINX_DIGEST_REF" == "${NGINX_IMAGE}@sha256:"* ]]
+
+          echo "web_image=$WEB_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "nginx_image=$NGINX_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "web_digest_ref=$WEB_DIGEST_REF" >> "$GITHUB_OUTPUT"
+          echo "nginx_digest_ref=$NGINX_DIGEST_REF" >> "$GITHUB_OUTPUT"
+          echo "candidate_tag=$CANDIDATE_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Promote without rebuilding or changing image content
+        env:
+          WEB_IMAGE: ${{ steps.candidate.outputs.web_image }}
+          NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_image }}
+          WEB_DIGEST_REF: ${{ steps.candidate.outputs.web_digest_ref }}
+          NGINX_DIGEST_REF: ${{ steps.candidate.outputs.nginx_digest_ref }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        shell: bash
+        run: |
+          PROMOTED_TAG="promoted-${CANDIDATE_SHA}"
+
+          promote_one() {
+            local digest_ref="$1"
+            local image_name="$2"
+            local promoted_ref="${image_name}:${PROMOTED_TAG}"
+            local expected_id
+            local existing_id
+
+            expected_id="$(docker image inspect "$digest_ref" --format='{{.Id}}')"
+            if docker pull "$promoted_ref" >/dev/null 2>&1; then
+              existing_id="$(docker image inspect "$promoted_ref" --format='{{.Id}}')"
+              if [[ "$existing_id" != "$expected_id" ]]; then
+                echo "Refusing to overwrite $promoted_ref with different image content." >&2
+                return 1
+              fi
+              echo "Already promoted with identical image content: $promoted_ref"
+            else
+              docker tag "$digest_ref" "$promoted_ref"
+              docker push "$promoted_ref"
+            fi
+          }
+
+          promote_one "$WEB_DIGEST_REF" "$WEB_IMAGE"
+          promote_one "$NGINX_DIGEST_REF" "$NGINX_IMAGE"
+
+          mkdir -p promotion
+          cat > promotion/promotion-manifest.json <<EOF_JSON
+          {
+            "commit": "${CANDIDATE_SHA}",
+            "candidate_tag": "sha-${CANDIDATE_SHA}",
+            "web_image": "${WEB_DIGEST_REF}",
+            "nginx_image": "${NGINX_DIGEST_REF}",
+            "promoted_web_tag": "${WEB_IMAGE}:${PROMOTED_TAG}",
+            "promoted_nginx_tag": "${NGINX_IMAGE}:${PROMOTED_TAG}",
+            "promotion_is_manual": true,
+            "rebuilt_during_promotion": false
+          }
+          EOF_JSON
+
+          {
+            echo "### Promotion completed"
+            echo "- Commit: \`${CANDIDATE_SHA}\`"
+            echo "- Web digest: \`${WEB_DIGEST_REF}\`"
+            echo "- Nginx digest: \`${NGINX_DIGEST_REF}\`"
+            echo "- Promoted tag: \`${PROMOTED_TAG}\`"
+            echo "- No image rebuild or production deployment was triggered."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload promotion manifest
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: albis-promotion-${{ inputs.candidate_sha }}
+          path: promotion/promotion-manifest.json
+          if-no-files-found: error
+          retention-days: 90
