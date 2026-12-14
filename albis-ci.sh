@@ -116,6 +116,10 @@ lint_code() {
 
 test_unit() {
     siapkan_venv || return 1
+
+    echo "Memperbarui pip dan setuptools..."
+    "$VENV_PYTHON" -m pip install --upgrade pip setuptools || return 1
+
     "$VENV_PYTHON" -m pip install -r requirements-dev.txt || return 1
     "$PIP_AUDIT_BIN" || return 1
     "$VENV_PYTHON" -m pytest -v || return 1
