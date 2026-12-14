@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import math
 from datetime import datetime, timedelta, timezone
 from flask import current_app, request, url_for
 from sqlalchemy import update
@@ -70,14 +71,29 @@ class LayananVerifikasiEmail:
 
     @staticmethod
     def sisa_cooldown(user: User) -> int:
-        terakhir = db.session.scalar(db.select(EmailVerificationToken.created_at).where(
-            EmailVerificationToken.user_id == user.id).order_by(EmailVerificationToken.created_at.desc()).limit(1))
+        terakhir = db.session.scalar(
+            db.select(EmailVerificationToken.created_at)
+            .where(EmailVerificationToken.user_id == user.id)
+            .order_by(EmailVerificationToken.created_at.desc())
+            .limit(1)
+        )
+
         if terakhir is None:
             return 0
+
         if terakhir.tzinfo is None:
             terakhir = terakhir.replace(tzinfo=timezone.utc)
-        sisa = current_app.config["EMAIL_VERIFY_COOLDOWN_DETIK"] - (datetime.now(timezone.utc) - terakhir).total_seconds()
-        return max(0, int(sisa) + (1 if sisa > 0 else 0))
+
+        cooldown = max(
+            0,
+            int(current_app.config["EMAIL_VERIFY_COOLDOWN_DETIK"])
+        )
+
+        sisa = cooldown - (
+            datetime.now(timezone.utc) - terakhir
+        ).total_seconds()
+
+        return max(0, min(cooldown, math.ceil(sisa)))
 
     def kirim_ulang(self, user: User, ip: str) -> tuple[bool, str]:
         """Mengembalikan (berhasil, pesan). Dibatasi cooldown per akun, kuota per jam per akun dan per IP."""

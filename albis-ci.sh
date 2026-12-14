@@ -1,0 +1,247 @@
+#!/usr/bin/env bash
+# ci.sh - satu sumber pipeline CI untuk lokal dan GitHub Actions.
+# Pemakaian:
+#   ./ci.sh                    # lint -> test -> build -> smoke
+#   ./ci.sh lint test          # hanya lint dan test
+#   ./ci.sh build smoke        # hanya build dan smoke
+#
+# CI Minggu 9: lint -> test -> build -> smoke.
+# Tidak melakukan push image, deploy, atau promote.
+
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+IMAGE_WEB="${IMAGE_WEB:-albis-web}"
+IMAGE_NGINX="${IMAGE_NGINX:-albis-nginx}"
+TAG="${TAG:-$(git rev-parse --short HEAD 2>/dev/null || echo dev)}"
+PORT_UJI="${PORT_UJI:-18080}"
+MIGRATION_DOWN_REVISION="${MIGRATION_DOWN_REVISION:-20261124_0013}"
+
+NAMA_WEB="albis-ci-web-$$"
+NAMA_NGINX="albis-ci-nginx-$$"
+NAMA_NETWORK="albis-ci-net-$$"
+
+RINGKASAN=()
+VENV_DIR="${VENV_DIR:-.venv}"
+VENV_PYTHON=""
+PIP_AUDIT_BIN=""
+PYTHON_BIN=""
+
+cari_python() {
+    if [[ -n "${PYTHON:-}" ]] && command -v "$PYTHON" >/dev/null 2>&1; then
+        PYTHON_BIN="$PYTHON"
+    elif command -v python >/dev/null 2>&1; then
+        PYTHON_BIN="python"
+    elif command -v python3 >/dev/null 2>&1; then
+        PYTHON_BIN="python3"
+    else
+        echo "Python tidak ditemukan. Pasang Python lalu coba kembali." >&2
+        return 1
+    fi
+}
+
+siapkan_venv() {
+    cari_python || return 1
+
+    if [[ -x "$VENV_DIR/bin/python" ]]; then
+        VENV_PYTHON="$VENV_DIR/bin/python"
+        PIP_AUDIT_BIN="$VENV_DIR/bin/pip-audit"
+    elif [[ -x "$VENV_DIR/Scripts/python.exe" ]]; then
+        # Git Bash di Windows menggunakan Scripts/python.exe.
+        VENV_PYTHON="$VENV_DIR/Scripts/python.exe"
+        PIP_AUDIT_BIN="$VENV_DIR/Scripts/pip-audit.exe"
+    else
+        "$PYTHON_BIN" -m venv "$VENV_DIR" || return 1
+        if [[ -x "$VENV_DIR/bin/python" ]]; then
+            VENV_PYTHON="$VENV_DIR/bin/python"
+            PIP_AUDIT_BIN="$VENV_DIR/bin/pip-audit"
+        elif [[ -x "$VENV_DIR/Scripts/python.exe" ]]; then
+            VENV_PYTHON="$VENV_DIR/Scripts/python.exe"
+            PIP_AUDIT_BIN="$VENV_DIR/Scripts/pip-audit.exe"
+        else
+            echo "Gagal membuat virtual environment di $VENV_DIR." >&2
+            return 1
+        fi
+    fi
+}
+
+bersihkan() {
+    docker rm -f "$NAMA_NGINX" "$NAMA_WEB" >/dev/null 2>&1 || true
+    docker network rm "$NAMA_NETWORK" >/dev/null 2>&1 || true
+}
+trap bersihkan EXIT
+
+laporan() {
+    local baris
+    printf '\n===== RINGKASAN PIPELINE (%s:%s) =====\n' "$IMAGE_WEB" "$TAG"
+    printf '%s\n' "${RINGKASAN[@]}"
+    printf '==============================================\n'
+
+    # Ringkasan juga tampil pada tab Summary di GitHub Actions.
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+        {
+            printf '## Albis Antique CI - %s:%s\n\n' "$IMAGE_WEB" "$TAG"
+            printf '| Stage | Status | Durasi |\n|---|---:|---:|\n'
+            for baris in "${RINGKASAN[@]}"; do
+                IFS='|' read -r nama status durasi <<< "$baris"
+                printf '| %s | %s | %s |\n' "$nama" "$status" "$durasi"
+            done
+            printf '\n'
+        } >> "$GITHUB_STEP_SUMMARY"
+    fi
+}
+
+lint_code() {
+    local skrip=(./*.sh)
+    local hooks=()
+
+    if [[ -d hooks ]]; then
+        shopt -s nullglob
+        hooks=(hooks/*)
+        shopt -u nullglob
+        skrip+=("${hooks[@]}")
+    fi
+
+    if ! command -v shellcheck >/dev/null 2>&1; then
+        echo "ShellCheck tidak ditemukan. Pasang ShellCheck untuk menjalankan stage lint." >&2
+        return 1
+    fi
+
+    shellcheck "${skrip[@]}" || return 1
+
+    cari_python || return 1
+    "$PYTHON_BIN" -m compileall -q app tests run.py || return 1
+}
+
+test_unit() {
+    siapkan_venv || return 1
+
+    echo "Memperbarui pip dan setuptools..."
+    "$VENV_PYTHON" -m pip install --upgrade pip setuptools || return 1
+
+    "$VENV_PYTHON" -m pip install -r requirements-dev.txt || return 1
+    "$PIP_AUDIT_BIN" || return 1
+    "$VENV_PYTHON" -m pytest -v || return 1
+
+    # Migrasi hanya diuji terhadap PostgreSQL sementara yang disediakan CI.
+    # Jangan pernah mengarahkan MIGRATION_DATABASE_URL ke PostgreSQL production.
+    if [[ -n "${MIGRATION_DATABASE_URL:-}" ]]; then
+        export APP_ENV=development
+        export DATABASE_URL="$MIGRATION_DATABASE_URL"
+
+        "$VENV_PYTHON" -m flask --app run:app db heads || return 1
+        "$VENV_PYTHON" -m flask --app run:app db upgrade || return 1
+        "$VENV_PYTHON" -m flask --app run:app db current || return 1
+        "$VENV_PYTHON" -m flask --app run:app db downgrade "$MIGRATION_DOWN_REVISION" || return 1
+        "$VENV_PYTHON" -m flask --app run:app db upgrade || return 1
+        "$VENV_PYTHON" -m flask --app run:app db current || return 1
+    else
+        echo "INFO: validasi migrasi PostgreSQL dilewati; MIGRATION_DATABASE_URL belum diatur."
+        echo "Unit test tetap memakai TestingConfig dengan SQLite in-memory yang terisolasi."
+    fi
+}
+
+build_image() {
+    docker info >/dev/null 2>&1 || {
+        echo "Docker Engine tidak aktif. Jalankan Docker Desktop terlebih dahulu." >&2
+        return 1
+    }
+
+    # Tidak memakai --pull: CI tidak memaksa pembaruan base image.
+    docker build -t "$IMAGE_WEB:$TAG" -f Dockerfile . || return 1
+    docker build -t "$IMAGE_NGINX:$TAG" -f nginx/Dockerfile ./nginx || return 1
+
+    echo "Image siap untuk smoke test:"
+    echo "  $IMAGE_WEB:$TAG"
+    echo "  $IMAGE_NGINX:$TAG"
+}
+
+smoke_test() {
+    local url="http://127.0.0.1:${PORT_UJI}/health"
+    local respons=""
+
+    docker network create "$NAMA_NETWORK" >/dev/null || return 1
+
+    # Smoke menggunakan SQLite lokal di container untuk boot aplikasi saja.
+    # Endpoint /health memang tidak mengakses DB; tidak ada koneksi ke DB production.
+    docker run -d \
+        --name "$NAMA_WEB" \
+        --network "$NAMA_NETWORK" \
+        --network-alias web \
+        -e APP_ENV=development \
+        -e SECRET_KEY=ci-smoke-only-not-for-production \
+        -e DATABASE_URL=sqlite:////tmp/albis-ci-smoke.db \
+        -e APP_BASE_URL="http://localhost:${PORT_UJI}" \
+        "$IMAGE_WEB:$TAG" >/dev/null || return 1
+
+    docker run -d \
+        --name "$NAMA_NGINX" \
+        --network "$NAMA_NETWORK" \
+        -p "127.0.0.1:${PORT_UJI}:80" \
+        "$IMAGE_NGINX:$TAG" >/dev/null || return 1
+
+    for _ in $(seq 1 30); do
+        if respons="$(curl --silent --show-error --fail --max-time 5 "$url" 2>/dev/null)"; then
+            if grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' <<< "$respons"; then
+                echo "Smoke test OK: GET $url"
+                echo "Response: $respons"
+                return 0
+            fi
+        fi
+        sleep 1
+    done
+
+    echo "Smoke test gagal: $url tidak mengembalikan status ok." >&2
+    echo "--- log Nginx ---" >&2
+    docker logs "$NAMA_NGINX" 2>&1 | tail -n 30 >&2 || true
+    echo "--- log Flask/Gunicorn ---" >&2
+    docker logs "$NAMA_WEB" 2>&1 | tail -n 30 >&2 || true
+    return 1
+}
+
+stage() {
+    local nama="$1"
+    local fungsi="$2"
+    local mulai
+    local durasi
+
+    printf '\n==> [%s]\n' "$nama"
+    mulai="$(date +%s)"
+
+    # Stage dipanggil dalam kondisi if; setiap command di fungsi stage wajib
+    # meneruskan kegagalan dengan '|| return 1' agar tidak terjadi false green.
+    if "$fungsi"; then
+        durasi=$(( $(date +%s) - mulai ))
+        RINGKASAN+=("${nama}|LULUS|${durasi}s")
+        echo "[$nama] LULUS (${durasi}s)"
+    else
+        durasi=$(( $(date +%s) - mulai ))
+        RINGKASAN+=("${nama}|GAGAL|${durasi}s")
+        echo "[$nama] GAGAL (${durasi}s)" >&2
+        laporan
+        echo "Pipeline BERHENTI di stage '$nama' (fail fast)." >&2
+        return 1
+    fi
+}
+
+if [[ $# -eq 0 ]]; then
+    set -- lint test build smoke
+fi
+
+for nama_stage in "$@"; do
+    case "$nama_stage" in
+        lint)   stage lint lint_code || exit 1 ;;
+        test)   stage test test_unit || exit 1 ;;
+        build)  stage build build_image || exit 1 ;;
+        smoke)  stage smoke smoke_test || exit 1 ;;
+        *)
+            echo "Stage tidak dikenal: $nama_stage" >&2
+            echo "Gunakan: lint, test, build, smoke" >&2
+            exit 64
+            ;;
+    esac
+done
+
+laporan
+echo "Pipeline LULUS."
