@@ -11,9 +11,14 @@ permissions:
 
 jobs:
   lint-test:
-    name: lint-test
+    name: lint-test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.15"]    
 
     # PostgreSQL ini hanya database sementara untuk pengujian migrasi CI.
     # Bukan PostgreSQL production di 10.99.20.4.
@@ -43,10 +48,10 @@ jobs:
       - name: Checkout kode
         uses: actions/checkout@v7
 
-      - name: Siapkan Python 3.11
+      - name: Siapkan Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: |
             requirements.txt
@@ -57,8 +62,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y shellcheck
 
-      - name: Lint dan unit test
-        run: bash ./albis-ci.sh lint test
+      - name: Lint, Dockerfile lint dan unit test
+        run: bash ./albis-ci.sh lint dockerfile-lint test
 
   build-smoke:
     name: build-smoke

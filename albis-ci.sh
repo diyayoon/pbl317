@@ -15,6 +15,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 IMAGE_WEB="${IMAGE_WEB:-albis-web}"
 IMAGE_NGINX="${IMAGE_NGINX:-albis-nginx}"
 TAG="${TAG:-$(git rev-parse --short HEAD 2>/dev/null || echo dev)}"
+HADOLINT_IMAGE="${HADOLINT_IMAGE:-hadolint/hadolint:v2.15.1}"
 PORT_UJI="${PORT_UJI:-18080}"
 MIGRATION_DOWN_REVISION="${MIGRATION_DOWN_REVISION:-20261124_0013}"
 
@@ -93,25 +94,52 @@ laporan() {
 }
 
 lint_code() {
-    local skrip=(./*.sh)
-    local hooks=()
+    local -a shell_files=()
+    local file
 
-    if [[ -d hooks ]]; then
-        shopt -s nullglob
-        hooks=(hooks/*)
-        shopt -u nullglob
-        skrip+=("${hooks[@]}")
-    fi
+    echo "Memeriksa shell scripts dengan ShellCheck..."
 
     if ! command -v shellcheck >/dev/null 2>&1; then
-        echo "ShellCheck tidak ditemukan. Pasang ShellCheck untuk menjalankan stage lint." >&2
+        echo "ShellCheck tidak ditemukan." >&2
         return 1
     fi
 
-    shellcheck "${skrip[@]}" || return 1
+    for file in ./*.sh hooks/*.sh; do
+        [[ -f "$file" ]] && shell_files+=("$file")
+    done
+
+    if ((${#shell_files[@]} > 0)); then
+        shellcheck "${shell_files[@]}" || return 1
+    fi
+
+    echo "Memeriksa sintaks Python..."
 
     cari_python || return 1
+
     "$PYTHON_BIN" -m compileall -q app tests run.py || return 1
+
+    echo "Lint berhasil."
+}
+
+lint_dockerfiles() {
+    if ! docker info >/dev/null 2>&1; then
+        echo "Docker Engine tidak aktif. Jalankan Docker Desktop." >&2
+        return 1
+    fi
+
+    echo "Memeriksa Dockerfile aplikasi..."
+
+    docker run --rm -i \
+        --network none \
+        "$HADOLINT_IMAGE" < Dockerfile || return 1
+
+    echo "Memeriksa Dockerfile Nginx..."
+
+    docker run --rm -i \
+        --network none \
+        "$HADOLINT_IMAGE" < nginx/Dockerfile || return 1
+
+    echo "Semua Dockerfile lolos Hadolint."
 }
 
 test_unit() {
@@ -226,18 +254,19 @@ stage() {
 }
 
 if [[ $# -eq 0 ]]; then
-    set -- lint test build smoke
+    set -- lint dockerfile-lint test build smoke
 fi
 
 for nama_stage in "$@"; do
     case "$nama_stage" in
         lint)   stage lint lint_code || exit 1 ;;
+        dockerfile-lint) stage dockerfile-lint lint_dockerfiles || exit 1 ;;
         test)   stage test test_unit || exit 1 ;;
         build)  stage build build_image || exit 1 ;;
         smoke)  stage smoke smoke_test || exit 1 ;;
         *)
             echo "Stage tidak dikenal: $nama_stage" >&2
-            echo "Gunakan: lint, test, build, smoke" >&2
+            echo "Gunakan: lint, dockerfile-lint, test, build, smoke" >&2
             exit 64
             ;;
     esac
