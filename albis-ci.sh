@@ -74,20 +74,53 @@ bersihkan() {
 trap bersihkan EXIT
 
 laporan() {
-    local baris
+    local baris nama status durasi
+    local pertama=1
+
+    # Generate JSON report.
+    if ! {
+        printf '[\n'
+
+        for baris in "${RINGKASAN[@]}"; do
+            IFS='|' read -r nama status durasi <<< "$baris"
+
+            if (( pertama == 0 )); then
+                printf ',\n'
+            fi
+
+            printf '  {"name":"%s","status":"%s","duration":%s}' \
+                "$nama" "$status" "$durasi"
+
+            pertama=0
+        done
+
+        printf '\n]\n'
+    } > ci-report.json; then
+        echo "Gagal membuat ci-report.json." >&2
+        return 1
+    fi
+
+    # Ringkasan terminal.
     printf '\n===== RINGKASAN PIPELINE (%s:%s) =====\n' "$IMAGE_WEB" "$TAG"
-    printf '%s\n' "${RINGKASAN[@]}"
+
+    for baris in "${RINGKASAN[@]}"; do
+        IFS='|' read -r nama status durasi <<< "$baris"
+        printf '%s|%s|%ss\n' "$nama" "$status" "$durasi"
+    done
+
     printf '==============================================\n'
 
-    # Ringkasan juga tampil pada tab Summary di GitHub Actions.
+    # Ringkasan GitHub Actions.
     if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
         {
             printf '## Albis Antique CI - %s:%s\n\n' "$IMAGE_WEB" "$TAG"
             printf '| Stage | Status | Durasi |\n|---|---:|---:|\n'
+
             for baris in "${RINGKASAN[@]}"; do
                 IFS='|' read -r nama status durasi <<< "$baris"
-                printf '| %s | %s | %s |\n' "$nama" "$status" "$durasi"
+                printf '| %s | %s | %ss |\n' "$nama" "$status" "$durasi"
             done
+
             printf '\n'
         } >> "$GITHUB_STEP_SUMMARY"
     fi
@@ -241,11 +274,11 @@ stage() {
     # meneruskan kegagalan dengan '|| return 1' agar tidak terjadi false green.
     if "$fungsi"; then
         durasi=$(( $(date +%s) - mulai ))
-        RINGKASAN+=("${nama}|LULUS|${durasi}s")
+        RINGKASAN+=("${nama}|LULUS|${durasi}")
         echo "[$nama] LULUS (${durasi}s)"
     else
         durasi=$(( $(date +%s) - mulai ))
-        RINGKASAN+=("${nama}|GAGAL|${durasi}s")
+        RINGKASAN+=("${nama}|GAGAL|${durasi}")
         echo "[$nama] GAGAL (${durasi}s)" >&2
         laporan
         echo "Pipeline BERHENTI di stage '$nama' (fail fast)." >&2
