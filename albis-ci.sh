@@ -130,12 +130,12 @@ test_unit() {
         export APP_ENV=development
         export DATABASE_URL="$MIGRATION_DATABASE_URL"
 
-        python -m flask --app run:app db heads || return 1
-        python -m flask --app run:app db upgrade || return 1
-        python -m flask --app run:app db current || return 1
-        python -m flask --app run:app db downgrade "$MIGRATION_DOWN_REVISION" || return 1
-        python -m flask --app run:app db upgrade || return 1
-        python -m flask --app run:app db current || return 1
+        "$VENV_PYTHON" -m flask --app run:app db heads || return 1
+        "$VENV_PYTHON" -m flask --app run:app db upgrade || return 1
+        "$VENV_PYTHON" -m flask --app run:app db current || return 1
+        "$VENV_PYTHON" -m flask --app run:app db downgrade "$MIGRATION_DOWN_REVISION" || return 1
+        "$VENV_PYTHON" -m flask --app run:app db upgrade || return 1
+        "$VENV_PYTHON" -m flask --app run:app db current || return 1
     else
         echo "INFO: validasi migrasi PostgreSQL dilewati; MIGRATION_DATABASE_URL belum diatur."
         echo "Unit test tetap memakai TestingConfig dengan SQLite in-memory yang terisolasi."
