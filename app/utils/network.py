@@ -1,13 +1,11 @@
-"""Alamat klien. X-Real-IP hanya dipercaya bila aplikasi memang berada di belakang proxy."""
-from flask import current_app, request
+"""Alamat klien. IP asli sudah ditentukan nginx (realip) dan ProxyFix; header klien tidak dibaca di sini."""
+from flask import request
 
 
 def client_ip() -> str:
-    # Perintah CLI (mis. create-admin) tidak memiliki request context dan tidak punya IP HTTP.
+    # Perintah CLI (mis. create-admin) tidak memiliki request context
+    # dan tidak punya IP HTTP.
     try:
-        ip = request.remote_addr or ""
+        return (request.remote_addr or "")[:45]
     except RuntimeError:
         return ""
-    if current_app.config.get("TRUSTED_PROXY_COUNT", 0) > 0:
-        ip = request.headers.get("X-Real-IP", "").strip() or ip
-    return ip[:45]

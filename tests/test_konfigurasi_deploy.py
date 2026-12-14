@@ -55,3 +55,8 @@ def test_default_dua_compose_konsisten():
 def test_threshold_fraud_aktif_secara_bawaan_di_compose():
     for nama in FILE_COMPOSE:
         assert _default_compose(nama)["ORDER_REVIEW_THRESHOLD"] == "5000000", nama
+
+def test_nginx_tidak_percaya_header_ip_dari_klien():
+    isi = (RAIZ / "nginx" / "default.conf").read_text(encoding="utf-8")
+    assert "set_real_ip_from" in isi
+    assert "$http_cf_connecting_ip" not in isi
