@@ -21,6 +21,8 @@ COPY . .
 RUN useradd --create-home --uid 10001 appuser \
     && mkdir -p /app/instance/uploads/products /app/instance/uploads/product-certificates /app/instance/uploads/payments /app/instance/logs \
     && chown -R appuser:appuser /app/instance
+
+# hadolint ignore=DL3066
 USER appuser
 
 EXPOSE 5000

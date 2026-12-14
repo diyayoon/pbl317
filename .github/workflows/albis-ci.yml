@@ -62,8 +62,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y shellcheck
 
-      - name: Lint dan unit test
-        run: bash ./albis-ci.sh lint test
+      - name: Lint, Dockerfile lint dan unit test
+        run: bash ./albis-ci.sh lint dockerfile-lint test
 
   build-smoke:
     name: build-smoke
