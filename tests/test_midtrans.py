@@ -162,7 +162,7 @@ def test_notifikasi_settlement_melunasi_idempoten_dan_tidak_diturunkan(app, clie
     assert _kirim_notif(pub, mid, order, status="pending").status_code == 200  # notifikasi pending terlambat
     assert _keadaan(app, order["id"])[:2] == ("Diproses", "Disetujui")
     with app.app_context():
-        p = Order.query.get(order["id"]).payment
+        p = db.session.get(Order, order["id"]).payment
         assert p.gateway_payment_type == "bank_transfer" and p.paid_at is not None
 
 
@@ -242,7 +242,7 @@ def test_bayar_setelah_pesanan_dibatalkan_ditandai_untuk_admin(app, client, mid)
     status, bayar, _ = _keadaan(app, order["id"])
     assert status == "Dibatalkan"                                            # tidak dihidupkan paksa (stok sudah dilepas)
     with app.app_context():
-        assert "perlu penanganan admin" in Order.query.get(order["id"]).payment.review_note
+        assert "perlu penanganan admin" in db.session.get(Order, order["id"]).payment.review_note
 
 
 def test_sinkron_setelah_kembali_dari_midtrans_tanpa_webhook(app, client, mid):
@@ -264,8 +264,8 @@ def test_pesanan_lunas_midtrans_bisa_dikirim_admin(app, client, mid):
         admin = User.query.filter_by(role="admin").first() or User(email="adm@x.local", nama="Adm", role="admin")
         if admin.id is None:
             admin.set_password("PasswordAdminPanjang123"); db.session.add(admin); db.session.commit()
-        LayananPesanan.ubah_status(Order.query.get(order["id"]), "Dikirim", admin)
-        assert Order.query.get(order["id"]).status == "Dikirim"
+        LayananPesanan.ubah_status(db.session.get(Order, order["id"]), "Dikirim", admin)
+        assert db.session.get(Order, order["id"]).status == "Dikirim"
 
 
 def test_server_key_tidak_bocor_ke_log_saat_gagal(client, mid, caplog):
