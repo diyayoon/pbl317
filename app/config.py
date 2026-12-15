@@ -135,7 +135,9 @@ class DevelopmentConfig(Config):
 
 class TestingConfig(Config):
     TESTING = True
-    SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
+    # Default SQLite memori. Untuk PostgreSQL, gunakan database khusus uji
+    # dengan nama yang berakhiran _test.
+    SQLALCHEMY_DATABASE_URI = os.getenv("TEST_DATABASE_URL") or "sqlite:///:memory:"
     SQLALCHEMY_ENGINE_OPTIONS = {}
     WTF_CSRF_ENABLED = False
     ORDER_EXPIRE_INTERVAL_DETIK = 0   # test memicu kedaluwarsa secara eksplisit
