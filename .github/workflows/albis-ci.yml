@@ -140,8 +140,8 @@ jobs:
       - name: Jalankan seluruh test suite PostgreSQL
         run: bash ./albis-ci.sh test
 
-  build-smoke:
-    name: build-smoke
+  image:
+    name: image
     needs: [lint-test, postgres-migration, postgres-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -152,3 +152,59 @@ jobs:
 
       - name: Build image dan smoke test
         run: bash ./albis-ci.sh build smoke
+
+      - name: Tentukan tag image web
+        id: meta-web
+        if: github.event_name == 'push'
+        uses: docker/metadata-action@v6
+        with:
+          images: docker.io/${{ vars.DOCKERHUB_USERNAME }}/albis-antique
+          flavor: latest=false
+          tags: |
+            type=sha,format=short,prefix=web-sha-
+            type=ref,event=branch,prefix=web-
+            type=semver,pattern={{version}},prefix=web-v
+
+      - name: Tentukan tag image Nginx
+        id: meta-nginx
+        if: github.event_name == 'push'
+        uses: docker/metadata-action@v6
+        with:
+          images: docker.io/${{ vars.DOCKERHUB_USERNAME }}/albis-antique
+          flavor: latest=false
+          tags: |
+            type=sha,format=short,prefix=nginx-sha-
+            type=ref,event=branch,prefix=nginx-
+            type=semver,pattern={{version}},prefix=nginx-v
+
+      - name: Login ke Docker Hub
+        if: github.event_name == 'push'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push image yang lolos smoke test
+        if: github.event_name == 'push'
+        env:
+          WEB_TAGS: ${{ steps.meta-web.outputs.tags }}
+          NGINX_TAGS: ${{ steps.meta-nginx.outputs.tags }}
+        run: |
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+
+          LOCAL_WEB="albis-web:${SHORT_SHA}"
+          LOCAL_NGINX="albis-nginx:${SHORT_SHA}"
+
+          echo "Push image Web..."
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            docker tag "$LOCAL_WEB" "$tag"
+            docker push "$tag"
+          done <<< "$WEB_TAGS"
+
+          echo "Push image Nginx..."
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            docker tag "$LOCAL_NGINX" "$tag"
+            docker push "$tag"
+          done <<< "$NGINX_TAGS"
