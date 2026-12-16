@@ -155,7 +155,8 @@ class TestingConfig(Config):
     APP_BASE_URL = "http://localhost:5000"
     SHIPPING_COST_FLAT = 25000
     SHIPPING_FREE_ABOVE = 0
-    PAYMENT_UPLOAD_FOLDER = "/tmp/albis_test_uploads/payments"  # nosec B108 (hanya konfigurasi uji)
+    # Direktori upload berikut hanya digunakan untuk konfigurasi pengujian.
+    PAYMENT_UPLOAD_FOLDER = "/tmp/albis_test_uploads/payments"  # nosec B108
     PRODUCT_UPLOAD_FOLDER = "/tmp/albis_test_uploads/products"  # nosec B108
     PRODUCT_CERTIFICATE_UPLOAD_FOLDER = "/tmp/albis_test_uploads/product-certificates"  # nosec B108
     CERTIFICATE_EMAIL_MAX_ATTACHMENTS = 10

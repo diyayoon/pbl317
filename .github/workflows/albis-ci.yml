@@ -57,6 +57,42 @@ jobs:
       - name: Lint, Dockerfile lint dan unit test
         run: bash ./albis-ci.sh lint dockerfile-lint test
 
+  javascript-test:
+    name: javascript-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    env:
+      APP_ENV: development
+      SECRET_KEY: ci-only-not-for-deployment
+      APP_BASE_URL: http://localhost:5000
+      TEST_DATABASE_URL: sqlite://
+
+    steps:
+      - name: Checkout kode
+        uses: actions/checkout@v7
+
+      - name: Siapkan Python 3.15
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Siapkan Node.js 26
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          package-manager-cache: false
+
+      - name: Pasang jsdom
+        run: npm install --no-save --no-audit --no-fund jsdom@31.3.0
+
+      - name: Jalankan JavaScript test
+        run: bash ./albis-ci.sh js-test
+
   postgres-migration:
     name: postgres-migration
     runs-on: ubuntu-24.04
@@ -142,7 +178,7 @@ jobs:
 
   build-smoke:
     name: build-smoke
-    needs: [lint-test, postgres-migration, postgres-test]
+    needs: [lint-test, javascript-test, postgres-migration, postgres-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
