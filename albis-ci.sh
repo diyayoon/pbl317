@@ -176,14 +176,46 @@ lint_dockerfiles() {
 }
 
 test_unit() {
+    # Hapus laporan lama agar tidak mengunggah hasil test sebelumnya.
+    rm -f laporan-test.xml
+
+    # Siapkan virtual environment.
     siapkan_venv || return 1
 
     echo "Memperbarui pip dan setuptools..."
     "$VENV_PYTHON" -m pip install --upgrade pip setuptools || return 1
 
+    # Pasang dependensi development.
     "$VENV_PYTHON" -m pip install -r requirements-dev.txt || return 1
+
+    # Audit kerentanan dependensi.
     "$PIP_AUDIT_BIN" || return 1
-    "$VENV_PYTHON" -m pytest -v || return 1
+
+    # Jalankan pytest dan simpan status exit-nya.
+    local status=0
+    "$VENV_PYTHON" -m pytest -v --junitxml=laporan-test.xml || status=$?
+
+    # Rapikan XML agar setiap testcase berada di baris tersendiri.
+    if [[ -s laporan-test.xml ]]; then
+        "$VENV_PYTHON" - <<'PY' || return 1
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+laporan = Path("laporan-test.xml")
+tree = ET.parse(laporan)
+
+ET.indent(tree, space="  ")
+
+tree.write(
+    laporan,
+    encoding="utf-8",
+    xml_declaration=True
+)
+PY
+    fi
+
+    # Pertahankan status asli pytest, termasuk ketika test gagal.
+    return "$status"
 }
 
 validasi_database_migrasi() {

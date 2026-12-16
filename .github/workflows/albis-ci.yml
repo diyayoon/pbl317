@@ -57,6 +57,13 @@ jobs:
       - name: Lint, Dockerfile lint dan unit test
         run: bash ./albis-ci.sh lint dockerfile-lint test
 
+      - name: Simpan laporan test
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: laporan-test-py${{ matrix.python-version }}
+          path: laporan-test.xml
+          retention-days: 7
   postgres-migration:
     name: postgres-migration
     runs-on: ubuntu-24.04
@@ -208,3 +215,70 @@ jobs:
             docker tag "$LOCAL_NGINX" "$tag"
             docker push "$tag"
           done <<< "$NGINX_TAGS"
+
+  ringkasan:
+    name: ringkasan
+    needs: [lint-test, postgres-migration, postgres-test, image]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Unduh laporan test
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: laporan-test-*
+          path: laporan
+
+      - name: Tulis ringkasan pada halaman run
+        env:
+          HASIL_TEST: ${{ needs.lint-test.result }}
+          HASIL_MIGRATION: ${{ needs.postgres-migration.result }}
+          HASIL_POSTGRES: ${{ needs.postgres-test.result }}
+          HASIL_IMAGE: ${{ needs.image.result }}
+        run: |
+          {
+            echo "## Albis Antique Pipeline Summary"
+            echo ""
+            echo "Event: $GITHUB_EVENT_NAME | Ref: $GITHUB_REF_NAME"
+            echo ""
+            echo "| Job | Result |"
+            echo "|---|---|"
+            echo "| lint-test | $HASIL_TEST |"
+            echo "| postgres-migration | $HASIL_MIGRATION |"
+            echo "| postgres-test | $HASIL_POSTGRES |"
+            echo "| image | $HASIL_IMAGE |"
+            echo ""
+
+            python3 - laporan <<'PY'
+          import glob
+          import sys
+          import xml.etree.ElementTree as ET
+
+          files = sorted(glob.glob(sys.argv[1] + "/*/*.xml"))
+
+          if not files:
+              print("_Tidak ada laporan test yang ditemukan._")
+          else:
+              print("| Artifact | Total | Passed | Failed | Errors | Skipped |")
+              print("|---|---:|---:|---:|---:|---:|")
+
+              for file in files:
+                  root = ET.parse(file).getroot()
+                  suites = root.findall(".//testsuite")
+
+                  total = sum(int(s.get("tests", 0)) for s in suites)
+                  failed = sum(int(s.get("failures", 0)) for s in suites)
+                  errors = sum(int(s.get("errors", 0)) for s in suites)
+                  skipped = sum(int(s.get("skipped", 0)) for s in suites)
+                  passed = total - failed - errors - skipped
+
+                  artifact = file.split("/")[-2]
+
+                  print(
+                      f"| {artifact} | {total} | {passed} | "
+                      f"{failed} | {errors} | {skipped} |"
+                  )
+          PY
+          } >> "$GITHUB_STEP_SUMMARY"
