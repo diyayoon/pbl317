@@ -236,7 +236,7 @@ tree.write(
 PY
     fi
 
-    # Pertahankan status asli pytest.
+    # Pertahankan status asli pytest, termasuk ketika test gagal.
     return "$status"
 }
 

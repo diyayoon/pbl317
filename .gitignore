@@ -7,8 +7,6 @@ __pycache__/
 instance/
 *.log
 ci-report.json
-
 node_modules/
-
 .coverage
 laporan-test.xml
