@@ -200,16 +200,44 @@ lint_dockerfiles() {
 }
 
 test_unit() {
+    # Hapus laporan lama agar tidak mengunggah hasil test sebelumnya.
+    rm -f laporan-test.xml
+
     siapkan_dependency_dev || return 1
 
     echo "Menjalankan pip-audit..."
     "$PIP_AUDIT_BIN" || return 1
 
     echo "Menjalankan pytest dengan coverage gate 76%..."
+    local status=0
+
     "$VENV_PYTHON" -m pytest -v \
         --cov=app \
         --cov-report=term-missing \
-        --cov-fail-under=76 || return 1
+        --cov-fail-under=76 \
+        --junitxml=laporan-test.xml || status=$?
+
+    # Rapikan XML agar setiap testcase berada di baris tersendiri.
+    if [[ -s laporan-test.xml ]]; then
+        "$VENV_PYTHON" - <<'PY' || return 1
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+laporan = Path("laporan-test.xml")
+tree = ET.parse(laporan)
+
+ET.indent(tree, space="  ")
+
+tree.write(
+    laporan,
+    encoding="utf-8",
+    xml_declaration=True
+)
+PY
+    fi
+
+    # Pertahankan status asli pytest.
+    return "$status"
 }
 
 test_javascript() {
