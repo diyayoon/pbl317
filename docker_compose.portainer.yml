@@ -1,15 +1,14 @@
-# Versi PORTAINER: memakai image yang sudah dibuild di webserver (tanpa 'build:').
-# Build image dulu di webserver:
-#   docker build -t albis-web:latest .
-#   docker build -t albis-nginx:latest ./nginx
+# Versi PORTAINER: menggunakan image rilis dari Docker Hub (tanpa 'build:').
+# Image web dan nginx dipublikasikan melalui GitHub Actions.
+# Perbarui tag image saat melakukan rilis production berikutnya.
 # Albis Antique: Nginx -> Flask/Gunicorn -> PostgreSQL (database `albis_db`, di luar stack ini).
 # Untuk PostgreSQL lokal dalam Docker, tambahkan -f docker-compose.local.yml.
 services:
   web:
-    image: albis-web:latest
-    pull_policy: never
+    image: chi404/albis-antique:web-v1.2.1
+    pull_policy: always
     environment:
-      APP_ENV: ${APP_ENV:-production}
+      APP_ENV: production
       SECRET_KEY: ${SECRET_KEY:?Isi SECRET_KEY di environment Portainer atau file .env}
       DATABASE_URL: ${DATABASE_URL:-}
       AUDIT_LOG_FILE: ${AUDIT_LOG_FILE:-/app/instance/logs/albis_audit.jsonl}
@@ -76,8 +75,8 @@ services:
       - app_net
 
   nginx:
-    image: albis-nginx:latest
-    pull_policy: never
+    image: chi404/albis-antique:nginx-v1.2.1
+    pull_policy: always
     ports:
       # Hanya bisa diakses dari server itu sendiri. Traffic publik lewat BunkerWeb.
       - "127.0.0.1:${APP_HTTP_PORT:-8081}:80"
@@ -102,11 +101,11 @@ services:
   #   docker compose --profile tools run --rm migrate
   migrate:
     profiles: ["tools"]
-    image: albis-web:latest
-    pull_policy: never
+    image: chi404/albis-antique:web-v1.2.1
+    pull_policy: always
     command: ["python", "-m", "flask", "--app", "run", "db", "upgrade"]
     environment:
-      APP_ENV: ${APP_ENV:-production}
+      APP_ENV: production
       SECRET_KEY: ${SECRET_KEY:?Isi SECRET_KEY}
       DATABASE_URL: ${DATABASE_URL:-}
       MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?Isi MIGRATION_DATABASE_URL (role owner skema)}
