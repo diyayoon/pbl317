@@ -218,7 +218,7 @@ jobs:
 
   ringkasan:
     name: ringkasan
-    needs: [lint-test, postgres-migration, postgres-test, image]
+    needs: [lint-test, postgres-migration, postgres-test, image, promote-staging]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -237,6 +237,7 @@ jobs:
           HASIL_MIGRATION: ${{ needs.postgres-migration.result }}
           HASIL_POSTGRES: ${{ needs.postgres-test.result }}
           HASIL_IMAGE: ${{ needs.image.result }}
+          HASIL_STAGING: ${{ needs.promote-staging.result }}
         run: |
           {
             echo "## Albis Antique Pipeline Summary"
@@ -249,6 +250,7 @@ jobs:
             echo "| postgres-migration | $HASIL_MIGRATION |"
             echo "| postgres-test | $HASIL_POSTGRES |"
             echo "| image | $HASIL_IMAGE |"
+            echo "| promote-staging | $HASIL_STAGING |"
             echo ""
 
             python3 - laporan <<'PY'
@@ -282,3 +284,85 @@ jobs:
                   )
           PY
           } >> "$GITHUB_STEP_SUMMARY"
+
+  promote-staging:
+    name: promote-staging
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    environment: staging
+
+    env:
+      REPO: docker.io/${{ vars.DOCKERHUB_USERNAME }}/albis-antique
+
+    steps:
+      - name: Login ke Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Promosikan image Web dan Nginx ke staging tanpa rebuild
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SHORT_SHA="${GITHUB_SHA::7}"
+
+          SOURCE_WEB="${REPO}:web-sha-${SHORT_SHA}"
+          TARGET_WEB="${REPO}:web-staging"
+
+          SOURCE_NGINX="${REPO}:nginx-sha-${SHORT_SHA}"
+          TARGET_NGINX="${REPO}:nginx-staging"
+
+          echo "==> Promosikan image Web"
+          docker buildx imagetools inspect "$SOURCE_WEB"
+
+          docker buildx imagetools create \
+            --prefer-index=false \
+            --tag "$TARGET_WEB" \
+            "$SOURCE_WEB"
+
+          echo "==> Promosikan image Nginx"
+          docker buildx imagetools inspect "$SOURCE_NGINX"
+
+          docker buildx imagetools create \
+            --prefer-index=false \
+            --tag "$TARGET_NGINX" \
+            "$SOURCE_NGINX"
+
+          echo "==> Verifikasi digest Web dan Nginx"
+
+          get_digest() {
+            docker buildx imagetools inspect "$1" |
+              awk '$1 == "Digest:" { print $2; exit }'
+          }
+
+          SOURCE_WEB_DIGEST="$(get_digest "$SOURCE_WEB")"
+          TARGET_WEB_DIGEST="$(get_digest "$TARGET_WEB")"
+
+          SOURCE_NGINX_DIGEST="$(get_digest "$SOURCE_NGINX")"
+          TARGET_NGINX_DIGEST="$(get_digest "$TARGET_NGINX")"
+
+          echo "Web source  : $SOURCE_WEB_DIGEST"
+          echo "Web staging : $TARGET_WEB_DIGEST"
+
+          echo "Nginx source  : $SOURCE_NGINX_DIGEST"
+          echo "Nginx staging : $TARGET_NGINX_DIGEST"
+
+          test -n "$SOURCE_WEB_DIGEST"
+          test -n "$SOURCE_NGINX_DIGEST"
+
+          if [[ "$SOURCE_WEB_DIGEST" != "$TARGET_WEB_DIGEST" ]]; then
+            echo "ERROR: Digest image Web berbeda!" >&2
+            exit 1
+          fi
+
+          if [[ "$SOURCE_NGINX_DIGEST" != "$TARGET_NGINX_DIGEST" ]]; then
+            echo "ERROR: Digest image Nginx berbeda!" >&2
+            exit 1
+          fi
+
+          echo "Promosi staging berhasil. Kedua digest identik."
