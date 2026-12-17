@@ -1,3 +1,4 @@
+
 name: CI
 
 on:
@@ -64,6 +65,43 @@ jobs:
           name: laporan-test-py${{ matrix.python-version }}
           path: laporan-test.xml
           retention-days: 7
+
+  javascript-test:
+    name: javascript-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    env:
+      APP_ENV: development
+      SECRET_KEY: ci-only-not-for-deployment
+      APP_BASE_URL: http://localhost:5000
+      TEST_DATABASE_URL: sqlite://
+
+    steps:
+      - name: Checkout kode
+        uses: actions/checkout@v7
+
+      - name: Siapkan Python 3.15
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Siapkan Node.js 26
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          package-manager-cache: false
+
+      - name: Pasang jsdom
+        run: npm install --no-save --no-audit --no-fund jsdom@31.3.0
+
+      - name: Jalankan JavaScript test
+        run: bash ./albis-ci.sh js-test
+
   postgres-migration:
     name: postgres-migration
     runs-on: ubuntu-24.04
@@ -149,7 +187,11 @@ jobs:
 
   image:
     name: image
-    needs: [lint-test, postgres-migration, postgres-test]
+    needs:
+      - lint-test
+      - javascript-test
+      - postgres-migration
+      - postgres-test
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -218,7 +260,13 @@ jobs:
 
   ringkasan:
     name: ringkasan
-    needs: [lint-test, postgres-migration, postgres-test, image, promote-staging]
+    needs:
+      - lint-test
+      - javascript-test
+      - postgres-migration
+      - postgres-test
+      - image
+      - promote-staging
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -234,6 +282,7 @@ jobs:
       - name: Tulis ringkasan pada halaman run
         env:
           HASIL_TEST: ${{ needs.lint-test.result }}
+          HASIL_JS: ${{ needs.javascript-test.result }}
           HASIL_MIGRATION: ${{ needs.postgres-migration.result }}
           HASIL_POSTGRES: ${{ needs.postgres-test.result }}
           HASIL_IMAGE: ${{ needs.image.result }}
@@ -247,6 +296,7 @@ jobs:
             echo "| Job | Result |"
             echo "|---|---|"
             echo "| lint-test | $HASIL_TEST |"
+            echo "| javascript-test | $HASIL_JS |"
             echo "| postgres-migration | $HASIL_MIGRATION |"
             echo "| postgres-test | $HASIL_POSTGRES |"
             echo "| image | $HASIL_IMAGE |"

@@ -1,12 +1,10 @@
 """Pengujian email sertifikat setelah Midtrans diverifikasi server-to-server."""
 import hashlib
 from io import BytesIO
-from pathlib import Path
 
 from werkzeug.datastructures import MultiDict
 
-from app.extensions import db
-from app.models import Order, Product
+from app.models import Order
 from app.models.commerce import CertificateEmailDelivery
 from app.services import midtrans_service as ms
 from tests.conftest import buat_alamat, daftar_dan_login, login_admin

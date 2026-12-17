@@ -113,7 +113,7 @@ def _baca_payload_produk():
     if len(foto_files) > PRODUCT_MAX_IMAGES:
         raise KesalahanUploadProduk(
             "gambar",
-            f"Maksimal 5 foto produk dapat diunggah.",
+            "Maksimal 5 foto produk dapat diunggah.",
         )
 
     # Indeks foto utama merujuk pada urutan foto yang baru diunggah.
@@ -356,7 +356,6 @@ def api_ubah_produk(produk_id: int):
     if existing is None:
         return jsonify(error="Produk tidak ditemukan."), 404
 
-    harga_lama = existing.harga
     snapshot_lama = _snapshot_produk(existing)
     sertifikat_ada_lama = bool(existing.certificate_path)
     sertifikat_lama = existing.certificate_path

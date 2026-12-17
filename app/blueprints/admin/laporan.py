@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date
 from io import BytesIO
 
-from flask import abort, jsonify, make_response, render_template, request, send_file
+from flask import abort, jsonify, render_template, request, send_file
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.worksheet.table import Table as ExcelTable, TableStyleInfo

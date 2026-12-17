@@ -1,4 +1,3 @@
-from datetime import date
 from zoneinfo import ZoneInfo
 from datetime import datetime
 from io import BytesIO

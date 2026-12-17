@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from sqlalchemy import select
 from app.extensions import db
-from app.models import Order, OrderItem, Product, Review, User
+from app.models import Order, OrderItem, Review, User
 from app.utils.uploads import simpan_gambar_upload
 
 

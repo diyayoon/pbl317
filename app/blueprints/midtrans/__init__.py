@@ -4,7 +4,6 @@ from app.extensions import csrf, db
 from app.services.midtrans_service import ErrorMidtrans, LayananMidtrans, aktif, signature_valid
 from app.models import Order
 from app.utils import audit
-from app.utils.network import client_ip
 
 midtrans_bp = Blueprint("midtrans", __name__, url_prefix="/midtrans")
 

@@ -1,7 +1,7 @@
 # Albis Antique — CI/CD Pipeline
 
-> **Dokumentasi diperbarui:** 16 Desember 2026  
-> **Repository:** `diyayoon/pbl317`  
+> **Dokumentasi diperbarui:** 16 Desember 2026<br>
+> **Repository:** `diyayoon/pbl317`<br>
 > **Status:** CI dan publikasi Docker image telah terintegrasi ke `main`. M10 JOB 4 (JUnit Artifact dan Job Summary) sedang disiapkan pada branch `feat/ci-test-artifacts`. Deployment otomatis ke staging/production masih menjadi tahap berikutnya.
 
 Dokumen ini menjelaskan pipeline Continuous Integration dan tahapan Continuous Delivery/Deployment Albis Antique. Status setiap fitur dibedakan secara eksplisit agar dokumentasi tidak menyamakan publikasi image dengan deployment aplikasi.

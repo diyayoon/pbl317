@@ -25,3 +25,6 @@ pytest.ini
 docs/
 *.md
 instance/
+
+# Dependensi Node.js lokal
+node_modules/

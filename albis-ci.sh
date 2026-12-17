@@ -28,6 +28,7 @@ VENV_DIR="${VENV_DIR:-.venv}"
 VENV_PYTHON=""
 PIP_AUDIT_BIN=""
 PYTHON_BIN=""
+DEV_DEPENDENCIES_READY=false
 
 cari_python() {
     if [[ -n "${PYTHON:-}" ]] && command -v "$PYTHON" >/dev/null 2>&1; then
@@ -65,6 +66,22 @@ siapkan_venv() {
             return 1
         fi
     fi
+}
+
+siapkan_dependency_dev() {
+    if [[ "$DEV_DEPENDENCIES_READY" == "true" ]]; then
+        return 0
+    fi
+
+    siapkan_venv || return 1
+
+    echo "Memperbarui pip dan setuptools..."
+    "$VENV_PYTHON" -m pip install --upgrade pip setuptools || return 1
+
+    echo "Memasang development dependencies..."
+    "$VENV_PYTHON" -m pip install -r requirements-dev.txt || return 1
+
+    DEV_DEPENDENCIES_READY=true
 }
 
 bersihkan() {
@@ -145,11 +162,18 @@ lint_code() {
         shellcheck "${shell_files[@]}" || return 1
     fi
 
+    echo "Menyiapkan development dependencies..."
+
+    siapkan_dependency_dev || return 1
+
     echo "Memeriksa sintaks Python..."
+    "$VENV_PYTHON" -m compileall -q app tests run.py || return 1
 
-    cari_python || return 1
+    echo "Menjalankan Ruff..."
+    "$VENV_PYTHON" -m ruff check app tests run.py || return 1
 
-    "$PYTHON_BIN" -m compileall -q app tests run.py || return 1
+    echo "Menjalankan Bandit..."
+    "$VENV_PYTHON" -m bandit -q -r app -ll || return 1
 
     echo "Lint berhasil."
 }
@@ -179,21 +203,19 @@ test_unit() {
     # Hapus laporan lama agar tidak mengunggah hasil test sebelumnya.
     rm -f laporan-test.xml
 
-    # Siapkan virtual environment.
-    siapkan_venv || return 1
+    siapkan_dependency_dev || return 1
 
-    echo "Memperbarui pip dan setuptools..."
-    "$VENV_PYTHON" -m pip install --upgrade pip setuptools || return 1
-
-    # Pasang dependensi development.
-    "$VENV_PYTHON" -m pip install -r requirements-dev.txt || return 1
-
-    # Audit kerentanan dependensi.
+    echo "Menjalankan pip-audit..."
     "$PIP_AUDIT_BIN" || return 1
 
-    # Jalankan pytest dan simpan status exit-nya.
+    echo "Menjalankan pytest dengan coverage gate 76%..."
     local status=0
-    "$VENV_PYTHON" -m pytest -v --junitxml=laporan-test.xml || status=$?
+
+    "$VENV_PYTHON" -m pytest -v \
+        --cov=app \
+        --cov-report=term-missing \
+        --cov-fail-under=76 \
+        --junitxml=laporan-test.xml || status=$?
 
     # Rapikan XML agar setiap testcase berada di baris tersendiri.
     if [[ -s laporan-test.xml ]]; then
@@ -216,6 +238,36 @@ PY
 
     # Pertahankan status asli pytest, termasuk ketika test gagal.
     return "$status"
+}
+
+test_javascript() {
+    siapkan_dependency_dev || return 1
+
+    local node_bin
+    node_bin="$(command -v node || command -v node.exe || true)"
+
+    if [[ -z "$node_bin" ]]; then
+        echo "ERROR: Node.js belum tersedia." >&2
+        return 1
+    fi
+
+    if ! "$node_bin" -e "require('jsdom')" >/dev/null 2>&1; then
+        echo "ERROR: jsdom belum terpasang." >&2
+        return 1
+    fi
+
+    echo "Node.js: $("$node_bin" --version)"
+    echo "Membuat fixture dengan SQLite in-memory..."
+    TEST_DATABASE_URL=sqlite:// "$VENV_PYTHON" tests/js/buat_fixture.py || return 1
+
+    echo "Menjalankan tes galeri admin..."
+    "$node_bin" tests/js/uji_galeri_admin.js || return 1
+
+    echo "Menjalankan tes katalog..."
+    "$node_bin" tests/js/uji_katalog.js || return 1
+
+    echo "Menjalankan tes verifikasi kode..."
+    "$node_bin" tests/js/uji_verifikasi_kode.js || return 1
 }
 
 validasi_database_migrasi() {
@@ -377,7 +429,7 @@ stage() {
 }
 
 if [[ $# -eq 0 ]]; then
-    set -- lint dockerfile-lint test build smoke
+    set -- lint dockerfile-lint test js-test build smoke
 fi
 
 for nama_stage in "$@"; do
@@ -385,12 +437,13 @@ for nama_stage in "$@"; do
         lint)   stage lint lint_code || exit 1 ;;
         dockerfile-lint) stage dockerfile-lint lint_dockerfiles || exit 1 ;;
         test)   stage test test_unit || exit 1 ;;
+        js-test) stage js-test test_javascript || exit 1 ;;
         migration-test) stage migration-test migration_test || exit 1 ;;
         build)  stage build build_image || exit 1 ;;
         smoke)  stage smoke smoke_test || exit 1 ;;
         *)
             echo "Stage tidak dikenal: $nama_stage" >&2
-            echo "Gunakan: lint, dockerfile-lint, test, migration-test, build, smoke" >&2
+            echo "Gunakan: lint, dockerfile-lint, test, js-test, migration-test, build, smoke" >&2
             exit 64
             ;;
     esac

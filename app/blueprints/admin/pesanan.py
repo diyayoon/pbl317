@@ -1,6 +1,6 @@
 """Admin: pesanan, pembayaran, moderasi ulasan. (pemilik: Intan)"""
 from __future__ import annotations
-from flask import jsonify, redirect, render_template, request, url_for
+from flask import jsonify, render_template, request
 from flask_login import current_user
 from app.extensions import db
 from app.models import Order, Payment
