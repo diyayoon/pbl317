@@ -28,6 +28,11 @@ class Category(db.Model):
 class Product(db.Model):
     __tablename__ = "products"
 
+    __table_args__ = (
+        db.CheckConstraint("price >= 0", name="ck_products_price_nonneg"),
+        db.CheckConstraint("stock >= 0", name="ck_products_stock_nonneg"),
+    )
+
     id = db.Column(db.Integer, primary_key=True)
     category_id = db.Column(db.Integer, db.ForeignKey("categories.id", ondelete="SET NULL"), nullable=True, index=True)
     name = db.Column(db.String(120), nullable=False, index=True)

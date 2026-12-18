@@ -18,7 +18,12 @@ def upgrade():
     # server_default true untuk baris lama; default model (False) berlaku untuk akun baru.
     op.add_column("users", sa.Column("is_verified", sa.Boolean(), nullable=False, server_default=sa.true()))
     op.add_column("users", sa.Column("email_verified_at", sa.DateTime(timezone=True), nullable=True))
-    op.alter_column("users", "is_verified", server_default=sa.false())
+    with op.batch_alter_table("users") as batch_op:
+        batch_op.alter_column(
+            "is_verified",
+            existing_type=sa.Boolean(),
+            server_default=sa.false(),
+        )
     op.create_table(
         "email_verification_tokens",
         sa.Column("id", sa.Integer(), primary_key=True),

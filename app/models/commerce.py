@@ -19,7 +19,10 @@ class Cart(db.Model):
 
 class CartItem(db.Model):
     __tablename__ = "cart_items"
-    __table_args__ = (db.UniqueConstraint("cart_id", "product_id", name="uq_cart_item_product"),)
+    __table_args__ = (
+        db.UniqueConstraint("cart_id", "product_id", name="uq_cart_item_product"),
+        db.CheckConstraint("quantity >= 1", name="ck_cart_items_qty_pos"),
+    )
     id = db.Column(db.Integer, primary_key=True)
     cart_id = db.Column(db.Integer, db.ForeignKey("carts.id", ondelete="CASCADE"), nullable=False, index=True)
     product_id = db.Column(db.Integer, db.ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -38,6 +41,11 @@ class CartItem(db.Model):
 
 class Order(db.Model):
     __tablename__ = "orders"
+    __table_args__ = (
+        db.CheckConstraint("subtotal >= 0", name="ck_orders_subtotal_nonneg"),
+        db.CheckConstraint("shipping_cost >= 0", name="ck_orders_shipping_nonneg"),
+        db.CheckConstraint("total >= 0", name="ck_orders_total_nonneg"),
+    )
     id = db.Column(db.Integer, primary_key=True)
     order_number = db.Column(db.String(40), nullable=False, unique=True, index=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)
@@ -123,6 +131,10 @@ class Order(db.Model):
 
 class OrderItem(db.Model):
     __tablename__ = "order_items"
+    __table_args__ = (
+        db.CheckConstraint("unit_price >= 0", name="ck_order_items_price_nonneg"),
+        db.CheckConstraint("quantity >= 1", name="ck_order_items_qty_pos"),
+    )
     id = db.Column(db.Integer, primary_key=True)
     order_id = db.Column(db.Integer, db.ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True)
     product_id = db.Column(db.Integer, db.ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -194,7 +206,13 @@ class CertificateEmailDelivery(db.Model):
 
 class Review(db.Model):
     __tablename__ = "reviews"
-    __table_args__ = (db.UniqueConstraint("order_item_id", name="uq_reviews_order_item"),)
+    __table_args__ = (
+        db.UniqueConstraint("order_item_id", name="uq_reviews_order_item"),
+        db.CheckConstraint(
+            "rating >= 1 AND rating <= 5",
+            name="ck_reviews_rating_1_5",
+        ),
+    )
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     product_id = db.Column(db.Integer, db.ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -236,6 +254,10 @@ class RefundRequest(db.Model):
     __table_args__ = (
         db.Index("ix_refund_requests_status_created", "status", "requested_at"),
         db.Index("ix_refund_requests_order", "order_id", "requested_at"),
+        db.CheckConstraint(
+            "amount > 0",
+            name="ck_refund_requests_amount_pos",
+        ),
     )
 
     id = db.Column(db.Integer, primary_key=True)
