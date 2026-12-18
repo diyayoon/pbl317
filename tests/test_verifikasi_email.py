@@ -52,9 +52,8 @@ def test_akun_belum_verifikasi_bisa_login_tapi_tidak_bisa_pesan_bayar_ulas(clien
     assert client.get("/customer/api/profile").status_code == 200
     r = _order(client)
     assert r.status_code == 403 and r.get_json()["perluVerifikasi"] is True
-    import io
-    assert client.post("/customer/api/orders/1/bukti", data={"buktiBayar": (io.BytesIO(b"x"), "x.png")},
-                       content_type="multipart/form-data").status_code == 403
+    # Endpoint upload bukti manual sudah tidak tersedia, termasuk untuk akun belum terverifikasi.
+    assert client.post("/customer/api/orders/1/bukti").status_code == 404
     assert client.post("/customer/api/reviews", json={"product_id": 1, "rating": 5, "komentar": "bagus"}).status_code == 403
 
 

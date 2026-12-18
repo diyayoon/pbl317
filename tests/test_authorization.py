@@ -1,13 +1,9 @@
 """Isolasi data antar-customer dan deny-by-default untuk endpoint admin."""
-import io
 import re
 
 from app.extensions import db
 from app.models import User
 from tests.conftest import buat_alamat, daftar_dan_login, login_admin
-
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
-
 
 def _dua_customer(app):
     a, b = app.test_client(), app.test_client()
@@ -34,15 +30,18 @@ def test_cart_tidak_bocor_antar_customer(app):
     assert len(a.get("/customer/api/cart").get_json()["items"]) == 1
 
 
-def test_pesanan_dan_bukti_bayar_antar_customer(app, midtrans_ready):
+def test_customer_hanya_melihat_pesanannya_sendiri(app, midtrans_ready):
     a, b = _dua_customer(app)
     oid = _buat_order(a)
-    assert b.get("/customer/api/orders").get_json() == []
-    r = b.post(f"/customer/api/orders/{oid}/bukti", data={"buktiBayar": (io.BytesIO(PNG), "x.png")},
-               content_type="multipart/form-data")
-    assert r.status_code in (403, 404)
-    # pesanan A tetap tanpa bukti
-    assert not a.get("/customer/api/orders").get_json()[0].get("buktiBayar")
+
+    pesanan_a = a.get("/customer/api/orders").get_json()
+    pesanan_b = b.get("/customer/api/orders").get_json()
+
+    # Customer A dapat melihat pesanan miliknya.
+    assert any(order["id"] == oid for order in pesanan_a)
+
+    # Customer B tidak dapat melihat pesanan milik A.
+    assert pesanan_b == []
 
 
 def test_alamat_customer_lain_tidak_terlihat_dan_tidak_bisa_diubah(app):

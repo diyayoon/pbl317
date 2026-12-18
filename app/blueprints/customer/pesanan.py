@@ -5,7 +5,6 @@ from app.extensions import db
 from app.models import Order, RefundRequest
 from app.services.midtrans_service import ErrorMidtrans, LayananMidtrans
 from app.services.order_service import LayananPesanan
-from app.services.payment_service import LayananPembayaran
 from app.services.review_service import LayananUlasan
 from app.utils import audit
 from app.utils.decorators import role_required, terverifikasi_required
@@ -13,20 +12,18 @@ from . import customer_bp
 
 
 
-def _info_pembayaran() -> dict:
-    cfg = current_app.config
-    return {
-        "bank": cfg.get("PAYMENT_BANK_NAME", ""), "rekening": cfg.get("PAYMENT_BANK_ACCOUNT", ""),
-        "atasNama": cfg.get("PAYMENT_BANK_HOLDER", ""), "catatanQris": cfg.get("PAYMENT_QRIS_NOTE", ""),
-        "batasJam": cfg.get("ORDER_PAYMENT_TTL_JAM", 24),
-    }
+def _batas_waktu_pembayaran() -> int:
+    return current_app.config.get("ORDER_PAYMENT_TTL_JAM", 24)
 
 
 @customer_bp.get("/pesanan")
 @login_required
 @role_required("customer")
 def pesanan():
-    return render_template("customer/orders.html", info_pembayaran=_info_pembayaran())
+    return render_template(
+        "customer/orders.html",
+        batas_jam_pembayaran=_batas_waktu_pembayaran(),
+    )
 
 
 @customer_bp.get("/api/orders")
@@ -103,32 +100,6 @@ def api_ajukan_refund(order_id: int):
     except ErrorMidtrans as exc:
         db.session.rollback()
         return jsonify(error=exc.pesan), exc.kode
-
-
-@customer_bp.post("/api/orders/<int:order_id>/bukti")
-@login_required
-@role_required("customer")
-@terverifikasi_required
-def api_upload_payment_proof(order_id: int):
-    order = Order.query.filter_by(id=order_id, user_id=current_user.id).first()
-    if not order:
-        other = db.session.get(Order, order_id)
-        if other is not None and other.user_id != current_user.id:
-            audit.catat(
-                "akses_ditolak", "order", order_id, "Customer mencoba mengunggah bukti untuk pesanan milik akun lain.",
-                category="payment", event_action="payment.unauthorized_access", outcome="blocked", severity="high",
-                actor_role="customer", context={"attempted_action": "upload_proof"}, commit=True,
-            )
-        return jsonify(error="Pesanan tidak ditemukan."), 404
-    try:
-        file = request.files.get("buktiBayar") or request.files.get("file")
-        payment = LayananPembayaran(current_user).simpan_bukti(order, file)
-        audit.catat("bukti_bayar_diunggah", "order", order.id, order.order_number, commit=True)
-        return jsonify(message="Bukti pembayaran diunggah dan menunggu pemeriksaan admin.", payment=payment.to_dict()), 201
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 422
-    except LookupError as exc:
-        return jsonify(error=str(exc)), 404
 
 
 @customer_bp.post("/api/reviews")

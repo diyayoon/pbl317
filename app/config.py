@@ -122,12 +122,6 @@ class Config:
     # Proxy (nginx -> gunicorn). Isi 1 bila di belakang satu reverse proxy.
     TRUSTED_PROXY_COUNT = _int("TRUSTED_PROXY_COUNT", 0)
 
-    # Instruksi pembayaran toko (isi lewat environment, bukan hardcode)
-    PAYMENT_BANK_NAME = os.getenv("PAYMENT_BANK_NAME", "")
-    PAYMENT_BANK_ACCOUNT = os.getenv("PAYMENT_BANK_ACCOUNT", "")
-    PAYMENT_BANK_HOLDER = os.getenv("PAYMENT_BANK_HOLDER", "")
-    PAYMENT_QRIS_NOTE = os.getenv("PAYMENT_QRIS_NOTE", "")
-
 
 class DevelopmentConfig(Config):
     DEBUG = _bool("FLASK_DEBUG", False)

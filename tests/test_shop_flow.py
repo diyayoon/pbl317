@@ -1,3 +1,4 @@
+import io
 from datetime import datetime, timedelta, timezone
 
 from app.extensions import db
@@ -86,11 +87,14 @@ def test_alur_midtrans_status_ulasan_foto_dan_moderasi(app, midtrans_ready):
     oid = dibuat.get_json()["order"]["id"]
     order_item_id = dibuat.get_json()["order"]["items"][0]["orderItemId"]
 
-    # Pesanan Midtrans tidak lagi menerima unggahan bukti manual.
-    import io
-    r = cust.post(f"/customer/api/orders/{oid}/bukti", data={"buktiBayar": (io.BytesIO(PNG), "bukti.png")}, content_type="multipart/form-data")
-    assert r.status_code in (400, 409, 422)
-    assert cust.post("/customer/api/reviews", json={"order_item_id": order_item_id, "rating": 4}).status_code == 403  # belum selesai
+    # Endpoint upload bukti pembayaran manual sudah dihapus.
+    assert cust.post(f"/customer/api/orders/{oid}/bukti").status_code == 404
+
+    # Pesanan belum selesai, customer belum boleh membuat ulasan.
+    assert cust.post(
+        "/customer/api/reviews",
+        json={"order_item_id": order_item_id, "rating": 4},
+    ).status_code == 403
 
     # Simulasikan notifikasi settlement yang sudah diverifikasi oleh Midtrans.
     with app.test_request_context("/midtrans/notifikasi", method="POST"):

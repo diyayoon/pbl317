@@ -379,49 +379,77 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ---------------- PEMBAYARAN ---------------- */
     async function pembayaran() {
-        const body = element('adminPaymentsBody'); if (!body) return;
-        const payments = await api('/admin/api/pembayaran');
-        if (!payments.length) { barisKosong(body, 7, 'Belum ada pembayaran yang tercatat.'); return; }
-        body.replaceChildren();
-        payments.forEach(p => {
-            const row = make('tr');
-            row.append(make('td', '', `#${p.order_number}`), make('td', '', p.customer));
-            row.append(make('td', '', p.gateway_payment_type || p.method || 'Midtrans'), make('td', '', money(p.total)));
-            const st = make('td'); st.append(statusTag(p.status)); row.append(st);
-            const detailStatus = p.gateway_status
-                ? `Status gerbang pembayaran: ${p.gateway_status}`
-                : (p.catatan || (p.method === 'Midtrans' ? 'Diperbarui otomatis oleh Midtrans.' : 'Tidak ada catatan.'));
-            row.append(make('td', '', detailStatus));
+    const body = element('adminPaymentsBody');
+    if (!body) return;
 
-            const act = make('td', 'table-actions');
-            if (p.bukti_url && p.status === 'Menunggu persetujuan') {
-                const proof = make('a', 'button button-secondary button-small', 'Lihat bukti');
-                proof.href = p.bukti_url; proof.target = '_blank'; proof.rel = 'noopener noreferrer';
-                act.append(proof,
-                    tombol('Setujui', 'button button-primary button-small', () => tinjau(p, 'approve', '')),
-                    tombol('Tolak', 'button button-secondary button-small', () => {
-                        const note = (window.prompt('Alasan penolakan bukti pembayaran:') || '').trim();
-                        if (note.length < 3) { toast('Alasan penolakan minimal 3 karakter.', 'alert'); return; }
-                        tinjau(p, 'reject', note);
-                    }),
-                );
-            } else if (p.status === 'Disetujui') {
-                act.textContent = p.method === 'Midtrans' ? 'Terkonfirmasi otomatis' : 'Bukti telah disetujui';
-            } else if (p.status === 'Menunggu pembayaran') {
-                act.textContent = 'Menunggu pembayaran pelanggan';
-            } else {
-                act.textContent = p.status === 'Ditolak' ? 'Menunggu bukti pembayaran ulang' : 'Tidak ada tindakan';
-            }
-            row.append(act); body.append(row);
-        });
+    const payments = await api('/admin/api/pembayaran');
+
+    if (!payments.length) {
+        barisKosong(body, 7, 'Belum ada pembayaran yang tercatat.');
+        return;
     }
-    async function tinjau(p, aksi, catatan) {
-        try {
-            await kirim(`/admin/api/pembayaran/${p.id}/tinjau`, 'POST', { aksi, catatan });
-            toast(aksi === 'approve' ? 'Bukti pembayaran disetujui.' : 'Bukti pembayaran ditolak.');
-            await Promise.all([pembayaran(), muatOrders()]);
-        } catch (error) { toast(error.message, 'alert'); }
-    }
+
+    body.replaceChildren();
+
+    payments.forEach(p => {
+        const row = make('tr');
+
+        row.append(
+            make('td', '', `#${p.order_number}`),
+            make('td', '', p.customer)
+        );
+
+        row.append(
+            make('td', '', p.gateway_payment_type || p.method || 'Midtrans'),
+            make('td', '', money(p.total))
+        );
+
+        const st = make('td');
+        st.append(statusTag(p.status));
+        row.append(st);
+
+        const detailStatus = p.gateway_status
+            ? `Status gerbang pembayaran: ${p.gateway_status}`
+            : (
+                p.catatan ||
+                (p.method === 'Midtrans'
+                    ? 'Diperbarui otomatis oleh Midtrans.'
+                    : 'Tidak ada catatan.')
+            );
+
+        row.append(make('td', '', detailStatus));
+
+        // Aksi untuk riwayat pembayaran.
+        // Bukti pembayaran lama tetap dapat dilihat.
+        // Tidak ada lagi tombol persetujuan atau penolakan manual.
+        const act = make('td', 'table-actions');
+
+        if (p.bukti_url) {
+            const proof = make(
+                'a',
+                'button button-secondary button-small',
+                'Lihat bukti'
+            );
+
+            proof.href = p.bukti_url;
+            proof.target = '_blank';
+            proof.rel = 'noopener noreferrer';
+
+            act.append(proof);
+        } else if (p.status === 'Disetujui') {
+            act.textContent = p.method === 'Midtrans'
+                ? 'Terkonfirmasi otomatis'
+                : 'Riwayat pembayaran';
+        } else if (p.status === 'Menunggu pembayaran') {
+            act.textContent = 'Menunggu pembayaran pelanggan';
+        } else {
+            act.textContent = 'Riwayat pembayaran';
+        }
+
+        row.append(act);
+        body.append(row);
+    });
+}
 
     /* ---------------- PESANAN & PEMBAYARAN ---------------- */
     async function transaksi() {

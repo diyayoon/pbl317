@@ -115,3 +115,16 @@ def test_pembuatan_admin_hanya_melalui_command_cli(app):
 def test_halaman_login_register_tanpa_logo_brand(client):
     assert b'auth-brand' not in client.get("/auth/login").data
     assert b'auth-brand' not in client.get("/auth/register").data
+
+
+def test_rute_bukti_manual_sudah_dihapus(app):
+    aturan = {r.rule for r in app.url_map.iter_rules()}
+
+    assert not any(
+        r.endswith("/bukti")
+        or (
+            "/pembayaran/" in r
+            and r.endswith("/tinjau")
+        )
+        for r in aturan
+    ), aturan
