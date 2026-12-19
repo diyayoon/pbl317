@@ -191,7 +191,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const state = tag('span', 'order-proof-state', `Bukti bayar: ${bukti.status}`);
                 const link = tag('a', 'table-footnote', ` ${bukti.namaFile}`); link.href = bukti.url; link.target = '_blank'; link.rel = 'noopener';
                 state.append(link); bottom.append(state);
-                if (bukti.status === 'Ditolak') card.append(tag('p', 'order-rejected-note', `Bukti ditolak admin: ${bukti.catatan || 'tidak sesuai'}. Silakan unggah ulang.`));
+                if (bukti.status === 'Ditolak') card.append(tag('p', 'order-rejected-note', `Bukti ditolak admin: ${bukti.catatan || 'tidak sesuai'}.`));
             }
             if (order.status === 'Menunggu pembayaran' && order.pembayaran === 'Midtrans') card.append(kotakMidtrans(order));
             else if (order.status === 'Menunggu pembayaran') card.append(tag('p', 'order-payment-info', 'Metode pembayaran pada pesanan lama tidak lagi tersedia. Hubungi admin jika kamu memerlukan bantuan.'));
