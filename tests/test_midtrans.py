@@ -1,6 +1,5 @@
 """Integrasi Midtrans (Snap Redirect). Jaringan di-mock: ini BUKAN bukti uji end-to-end ke sandbox Midtrans."""
 import hashlib
-import io
 import json
 
 import pytest
