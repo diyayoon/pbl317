@@ -20,10 +20,6 @@ services:
       MAX_OPEN_ORDERS: ${MAX_OPEN_ORDERS:-5}
       # Anti-fraud: pesanan bertotal >= nilai ini ditahan untuk verifikasi admin (0 = nonaktif).
       ORDER_REVIEW_THRESHOLD: ${ORDER_REVIEW_THRESHOLD:-5000000}
-      PAYMENT_BANK_NAME: ${PAYMENT_BANK_NAME:-}
-      PAYMENT_BANK_ACCOUNT: ${PAYMENT_BANK_ACCOUNT:-}
-      PAYMENT_BANK_HOLDER: ${PAYMENT_BANK_HOLDER:-}
-      PAYMENT_QRIS_NOTE: ${PAYMENT_QRIS_NOTE:-}
       # Tautan email & verifikasi (APP_BASE_URL wajib saat APP_ENV=production)
       APP_BASE_URL: ${APP_BASE_URL:-}
       MAIL_SERVER: ${MAIL_SERVER:-}

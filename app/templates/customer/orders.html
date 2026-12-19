@@ -30,7 +30,7 @@
             <button type="button" data-order-filter="Direfund">Direfund</button>
         </div>
 
-        <div class="order-list" id="orderList" aria-live="polite" data-batas-jam="{{ info_pembayaran.batasJam }}">
+        <div class="order-list" id="orderList" aria-live="polite" data-batas-jam="{{ batas_jam_pembayaran }}">
             <div class="account-empty-state">
                 <p>Riwayat pesanan akan tampil setelah kamu melakukan checkout.</p>
                 <a href="{{ url_for('main.katalog') }}">Jelajahi katalog →</a>

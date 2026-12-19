@@ -1,6 +1,5 @@
 """Integrasi Midtrans (Snap Redirect). Jaringan di-mock: ini BUKAN bukti uji end-to-end ke sandbox Midtrans."""
 import hashlib
-import io
 import json
 
 import pytest
@@ -116,15 +115,24 @@ def test_hanya_pemilik_terverifikasi_yang_bisa_bayar(app, client, mid):
     assert len(mid.panggilan) == 1  # hanya transaksi pemilik; upaya lintas akun tidak memanggil Midtrans
 
 
-def test_checkout_hanya_menerima_midtrans_dan_menolak_bukti_manual(client, mid):
+def test_checkout_hanya_menerima_midtrans(client, mid):
     daftar_dan_login(client)
     alamat = buat_alamat(client)
-    transfer = client.post("/customer/api/orders", json={"address_id": alamat, "payment_method": "Transfer Bank", "direct_product_id": 1, "quantity": 1})
+
+    transfer = client.post(
+        "/customer/api/orders",
+        json={
+            "address_id": alamat,
+            "payment_method": "Transfer Bank",
+            "direct_product_id": 1,
+            "quantity": 1,
+        },
+    )
     assert transfer.status_code == 422
-    online = _pesan(client)
-    r = client.post(f"/customer/api/orders/{online['id']}/bukti", data={"buktiBayar": (io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"0" * 50), "x.png")},
-                    content_type="multipart/form-data")
-    assert r.status_code in (400, 409, 422)
+
+    # Checkout Midtrans tetap berfungsi.
+    online = _pesan(client, "Midtrans")
+    assert online["id"] is not None
 
 
 def test_gagal_membuat_transaksi_memberi_error_dan_order_pending_bisa_dicoba_lagi(client, mid):
@@ -318,14 +326,16 @@ def test_notifikasi_terlalu_besar_ditolak(app, client, mid):
     assert app.test_client().post("/midtrans/notifikasi", json=besar).status_code == 400
 
 
-def test_pembayaran_midtrans_tidak_bisa_disetujui_manual_oleh_admin(app, client, mid, jsonl):
-    from app.models import AuditLog, Payment
+def test_endpoint_persetujuan_pembayaran_manual_sudah_dihapus(app, client, mid):
+    from app.models import Payment
 
     daftar_dan_login(client)
     order = _pesan(client, "Midtrans")
 
     with app.app_context():
-        row = Order.query.filter_by(order_number=order["orderNumber"]).one()
+        row = Order.query.filter_by(
+            order_number=order["orderNumber"]
+        ).one()
         payment_id = row.payment.id
         order_id = row.id
 
@@ -334,27 +344,15 @@ def test_pembayaran_midtrans_tidak_bisa_disetujui_manual_oleh_admin(app, client,
 
     response = admin.post(
         f"/admin/api/pembayaran/{payment_id}/tinjau",
-        json={"aksi": "approve"}
+        json={"aksi": "approve"},
     )
 
-    assert response.status_code == 422
-    assert "tidak dapat" in response.get_json()["error"].lower()
+    assert response.status_code == 404
 
+    # Status pembayaran tidak berubah meskipun endpoint sudah dihapus.
     with app.app_context():
         payment = db.session.get(Payment, payment_id)
         row = db.session.get(Order, order_id)
 
         assert payment.status == "Menunggu pembayaran"
         assert row.status == "Menunggu pembayaran"
-
-        assert AuditLog.query.filter_by(
-            event_action="payment.manual_approval.blocked"
-        ).count() == 0
-
-    events = jsonl("payment.manual_approval.blocked")
-    assert len(events) == 1
-
-    event = events[0]
-    assert event["event_kind"] == "security"
-    assert event["severity"] == "high"
-    assert event["outcome"] == "rejected"

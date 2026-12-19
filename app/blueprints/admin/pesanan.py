@@ -6,7 +6,6 @@ from app.extensions import db
 from app.models import Order, Payment
 from app.services.order_service import LayananPesanan
 from app.services.refund_service import LayananRefund, ErrorRefund
-from app.services.payment_service import LayananPembayaran
 from app.services.review_service import LayananUlasan
 from app.utils import audit
 from . import admin_bp
@@ -101,24 +100,6 @@ def api_batalkan_pesanan_curiga(order_id: int):
 def api_daftar_pembayaran():
     payments = Payment.query.order_by(Payment.uploaded_at.desc().nullslast(), Payment.id.desc()).all()
     return jsonify([p.to_dict() for p in payments])
-
-
-@admin_bp.post("/api/pembayaran/<int:payment_id>/tinjau")
-@admin_required
-def api_tinjau_pembayaran(payment_id: int):
-    payload = request.get_json(silent=True) or {}
-    try:
-        payment = LayananPembayaran.tinjau(payment_id, current_user, payload.get("aksi", ""), payload.get("catatan", ""))
-    except LookupError as exc:
-        db.session.rollback()
-        return jsonify(error=str(exc)), 404
-    except ValueError as exc:
-        db.session.rollback()
-        return jsonify(error=str(exc)), 422
-    audit.catat("pembayaran_" + ("disetujui" if payment.status == "Disetujui" else "ditolak"), "payment", payment.id,
-                payment.order.order_number, commit=True)
-    return jsonify(message="Status pembayaran diperbarui.", payment=payment.to_dict())
-
 
 @admin_bp.post("/api/pesanan/<int:order_id>/kirim-sertifikat")
 @admin_required
