@@ -2,6 +2,7 @@ import json
 import os
 
 import pytest
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.engine import make_url
 
 from app import buat_app
@@ -12,14 +13,60 @@ from app.models import Category, Product, ProductImage, User
 PASSWORD = "PasswordPanjangBanget123"
 
 
-def _pastikan_db_uji_aman():
-    """drop_all() dipakai saat teardown: tolak database yang namanya bukan database uji."""
-    url = os.getenv("TEST_DATABASE_URL")
-    if url and not (make_url(url).database or "").endswith("_test"):
-        pytest.exit(
-            "TEST_DATABASE_URL harus menunjuk database berakhiran _test.",
-            returncode=2,
+def _validasi_test_database_url(value: str | None) -> None:
+    """Izinkan SQLite memory atau target PostgreSQL testing yang disetujui CI."""
+    if value is None or value == "":
+        return  # TestingConfig memakai SQLite in-memory sebagai default.
+
+    try:
+        url = make_url(value)
+        port = url.port
+    except (ArgumentError, TypeError, ValueError):
+        raise ValueError("TEST_DATABASE_URL tidak valid.") from None
+
+    if url.drivername in {"sqlite", "sqlite+pysqlite"}:
+        sqlite_memory = (
+            url.host is None
+            and port is None
+            and url.username is None
+            and url.password is None
+            and url.database in {None, ":memory:"}
+            and not url.query
         )
+        if sqlite_memory:
+            return
+        raise ValueError("TEST_DATABASE_URL ditolak; SQLite testing hanya boleh in-memory.")
+
+    if url.drivername == "postgresql+psycopg":
+        github_postgres_test_job = (
+            os.getenv("GITHUB_ACTIONS", "").lower() == "true"
+            and os.getenv("GITHUB_JOB") == "postgres-test"
+        )
+        postgres_testing = (
+            url.database == "albis_test"
+            and url.host in {"127.0.0.1", "postgres"}
+            and port == 5432
+            and not url.query
+        )
+        if github_postgres_test_job and postgres_testing:
+            return
+        raise ValueError(
+            "TEST_DATABASE_URL ditolak; PostgreSQL hanya boleh di job postgres-test dengan target testing yang disetujui."
+        )
+
+    raise ValueError(
+        "TEST_DATABASE_URL ditolak; dialect database testing tidak disetujui."
+    )
+
+
+def _pastikan_db_uji_aman(value: str | None = None) -> None:
+    """Hentikan pytest sebelum akses DB jika URL tidak termasuk target testing."""
+    if value is None:
+        value = os.getenv("TEST_DATABASE_URL")
+    try:
+        _validasi_test_database_url(value)
+    except ValueError as exc:
+        pytest.exit(str(exc), returncode=2)
 
 
 _pastikan_db_uji_aman()
@@ -28,6 +75,8 @@ _pastikan_db_uji_aman()
 @pytest.fixture()
 def app():
     app = buat_app(TestingConfig)
+    # Periksa konfigurasi final tepat sebelum create_all()/drop_all().
+    _pastikan_db_uji_aman(app.config.get("SQLALCHEMY_DATABASE_URI"))
     # Konteks aplikasi TIDAK dibiarkan terbuka saat request, supaya g/_login_user tidak bocor antar klien.
     with app.app_context():
         db.create_all()
