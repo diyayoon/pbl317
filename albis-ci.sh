@@ -208,13 +208,13 @@ test_unit() {
     echo "Menjalankan pip-audit..."
     "$PIP_AUDIT_BIN" || return 1
 
-    echo "Menjalankan pytest dengan coverage gate 76%..."
+    echo "Menjalankan pytest dengan coverage gate 80%..."
     local status=0
 
     "$VENV_PYTHON" -m pytest -v \
         --cov=app \
         --cov-report=term-missing \
-        --cov-fail-under=76 \
+        --cov-fail-under=80 \
         --junitxml=laporan-test.xml || status=$?
 
     # Rapikan XML agar setiap testcase berada di baris tersendiri.
