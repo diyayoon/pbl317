@@ -2,5 +2,5 @@
 pytest>=9.2.0,<10
 pip-audit
 bandit
-ruff>=0.17.7,<0.18
+ruff>=0.17.8,<0.18
 pytest-cov
