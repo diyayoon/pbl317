@@ -736,7 +736,7 @@
     border-radius: 18px;
     background: rgba(255,255,255,.88);
 }
-.customer-workspace-content .profil-halaman > .container { max-width: none !important; }
+.customer-workspace-content .profil-halaman > .container:not(.container--sempit) { max-width: none !important; }
 .admin-workspace-page .dashboard-sidebar { box-shadow: none; }
 .admin-workspace-page .dashboard-shell { padding-top: 28px; }
 .admin-workspace-page .dashboard-sidebar,
@@ -804,7 +804,7 @@
 .admin-workspace-shell .admin-sidebar { top: 0; }
 .admin-workspace-page #konten-utama { min-height: 100vh; }
 .customer-workspace-page #konten-utama { min-height: 100vh; }
-.customer-workspace-page .customer-workspace-content .section-shell > .container { width: 100%; max-width: none; }
+.customer-workspace-page .customer-workspace-content .section-shell > .container:not(.container--sempit) { width: 100%; max-width: none; }
 
 @media (max-width: 900px) {
     .workspace-mobile-toggle {
@@ -1707,6 +1707,7 @@ body.admin-dialog-open { overflow: hidden; }
 .admin-kpi-grid .panel { border: 1px solid rgba(104, 157, 183, .18); }
 .admin-user-filters label { display: grid; gap: 6px; color: var(--warna-muted); font-size: .82rem; font-weight: 700; }
 .admin-user-filters label .form-control { min-width: 150px; }
+.admin-user-filters.rata-bawah { align-items: end; }
 
 /* Tombol export laporan menempel pada sisi kanan area tabel. */
 .report-export-actions { display: flex; align-items: center; justify-content: flex-end; gap: 9px; width: auto; margin-left: auto; flex: 0 0 auto; }
