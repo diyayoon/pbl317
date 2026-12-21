@@ -71,8 +71,10 @@ def test_csp_style_src_mengizinkan_font_eksternal_tanpa_inline(client):
     }
     assert "style-src" in directives
     assert "'unsafe-inline'" not in directives["style-src"]
-    assert "'self'" in directives["style-src"]
-    assert "https://fonts.googleapis.com" in directives["style-src"]
+    assert directives["style-src"] == [
+        "'self'",
+        "https://fonts.googleapis.com",
+    ]
 
 
 def test_seluruh_template_tidak_memiliki_atribut_style_inline():
