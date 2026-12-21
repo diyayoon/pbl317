@@ -1,8 +1,8 @@
 # Albis Antique — CI/CD Pipeline
 
-> **Dokumentasi diperbarui:** 16 Desember 2026<br>
+> **Dokumentasi diperbarui:** 21 Desember 2026<br>
 > **Repository:** `diyayoon/pbl317`<br>
-> **Status:** CI dan publikasi Docker image telah terintegrasi ke `main`. M10 JOB 4 (JUnit Artifact dan Job Summary) sedang disiapkan pada branch `feat/ci-test-artifacts`. Deployment otomatis ke staging/production masih menjadi tahap berikutnya.
+> **Status:** CI, JUnit artifacts, Job Summary, publikasi Docker image, staging promotion, dan production delivery melalui Portainer telah diterapkan. Production menggunakan image rilis `v1.2.1`; deployment dipicu manual melalui Portainer Git Stack.
 
 Dokumen ini menjelaskan pipeline Continuous Integration dan tahapan Continuous Delivery/Deployment Albis Antique. Status setiap fitur dibedakan secara eksplisit agar dokumentasi tidak menyamakan publikasi image dengan deployment aplikasi.
 
@@ -18,8 +18,9 @@ Tujuan utamanya:
 2. Menguji kompatibilitas pada beberapa versi Python.
 3. Memastikan migrasi dan pengujian PostgreSQL memakai database sementara khusus CI, bukan database production.
 4. Membangun image Web dan Nginx, menguji image tersebut, lalu menerbitkan image yang sama ke Docker Hub.
-5. Menyimpan laporan pengujian dan ringkasan workflow agar hasil pipeline mudah ditelusuri.
-6. Menyiapkan promosi image yang sudah diuji ke staging dan deployment production tanpa membangun ulang image.
+5. Menyimpan laporan pengujian sebagai JUnit XML dan menampilkan ringkasan workflow.
+6. Mempromosikan image yang sudah diuji ke staging tanpa rebuild.
+7. Mengirim image rilis yang dipin dengan tag versi ke production melalui Portainer Git Stack, dengan pemicu deployment manual.
 
 ### Prinsip keamanan dan operasional
 
@@ -44,13 +45,15 @@ Tujuan utamanya:
 | PostgreSQL integration test | Selesai | Job terpisah dengan database `albis_test`. |
 | Docker build dan smoke test | Selesai | Image Web dan Nginx dibangun dan diuji di runner. |
 | Docker Hub publication | Selesai | Kedua image dipublikasikan ke private repository. |
-| JUnit XML artifact | Dalam pengerjaan | Perubahan lokal pada `feat/ci-test-artifacts`, belum di-merge. |
-| Job Summary | Dalam pengerjaan | Rekap hasil job dan laporan JUnit; belum di-merge. |
-| Staging promotion | Belum diterapkan | Rencana M10 JOB 5; promosi image tanpa rebuild. |
-| Production deployment | Belum diterapkan | Target integrasi deployment berikutnya. |
-| Production approval dan rollback | Belum diterapkan | Akan dirancang sebagai bagian release/deployment control. |
+| JUnit XML artifact | Selesai | Empat artifact laporan tersedia dari matrix Python; isi XML diperiksa. |
+| Job Summary | Selesai | Job `ringkasan` menampilkan hasil job dan ringkasan laporan test. |
+| Staging promotion | Selesai | Job `promote-staging` mempromosikan image berdasarkan SHA tanpa rebuild dan membandingkan digest. |
+| Rilis semver | Selesai | Git tag `v1.2.1` diterbitkan; tag image Web dan Nginx tersedia di Docker Hub. |
+| Production deployment | Selesai — pemicu manual | Portainer Git Stack `pbl-ecommerce` menarik image rilis `v1.2.1` dan melakukan redeploy ke `WAF-DMZ`. |
+| Production approval | Selesai melalui PR | Perubahan Compose production masuk melalui PR #58, required checks, dan approval reviewer. |
+| Rollback | Belum diuji | Rencana pemulihan adalah mengembalikan pin image ke rilis sebelumnya lalu melakukan redeploy melalui Portainer. |
 
-**Penting:** publikasi image ke Docker Hub adalah hasil build yang siap dideploy. Itu belum berarti container production sudah diperbarui. Deployment otomatis baru dianggap selesai setelah workflow benar-benar menarik image dan memperbarui layanan pada server target, kemudian memverifikasi health check.
+**Catatan status CD:** image production sudah dipublikasikan dan berhasil dideploy, tetapi deployment belum sepenuhnya otomatis dari GitHub Actions. Operator masih memicu **Pull and redeploy** pada Portainer. Karena itu statusnya adalah **CI + image publication + staging promotion + controlled/manual production delivery**, bukan automatic production deployment end-to-end.
 
 ---
 
@@ -97,38 +100,96 @@ pytest + pip-audit
 
 Pada Pull Request, job `image` tetap melakukan build dan smoke test, tetapi langkah login dan push dilewati. Publikasi hanya dijalankan pada event `push` yang sesuai dengan trigger workflow.
 
-### 3.2 Alur CD yang dituju
+### 3.2 Alur CD yang sudah diterapkan
 
 ```text
-Docker Hub — image berdasarkan commit SHA
-                |
-                v
-       Promote ke staging
-       tanpa build ulang
-                |
-                v
-       Verifikasi staging
-       health check / smoke test
-                |
-                v
-       Persetujuan release
-                |
-                v
-       Deploy production
-       menggunakan image yang sama
-                |
-                v
-       Health check + verifikasi
-                |
-          +-----+------+
-          |            |
-        sukses       gagal
-          |            |
-       selesai     rollback ke image
-                   sebelumnya
+Merge Pull Request ke main
+          |
+          v
+GitHub Actions: lint, test, migration test,
+PostgreSQL test, build + smoke test image
+          |
+          v
+Docker Hub private repository
+chi404/albis-antique
+          |
+          +--> tag commit SHA / branch
+          |
+          +--> promote-staging (tanpa rebuild,
+          |    verifikasi digest sumber dan target)
+          |
+          v
+Git tag rilis v1.2.1
+          |
+          v
+Image rilis:
+  web-v1.2.1
+  nginx-v1.2.1
+          |
+          v
+PR perubahan pin image Compose production
+(PR #58, review + required checks)
+          |
+          v
+Portainer Git Stack: pbl-ecommerce
+Repository: diyayoon/pbl317, branch main
+Compose: docker_compose.portainer.yml
+Target: WAF-DMZ
+          |
+          v
+Operator menjalankan Pull and redeploy
+          |
+          v
+Web + Nginx diperbarui, PostgreSQL tetap eksternal
+          |
+          v
+Verifikasi status Healthy dan target tersinkron
 ```
 
-Diagram kedua merupakan target arsitektur. Promosi staging, deployment production, approval, dan rollback belum dinyatakan aktif.
+Alur production menggunakan Git sebagai sumber konfigurasi dan Portainer sebagai deployment controller. Image dipin ke tag rilis, bukan `latest`, `web-main`, atau `nginx-main`. Deployment dipicu manual dari Portainer CE melalui **Pull and redeploy**; GitHub Actions tidak mengakses Portainer production secara langsung.
+
+### 3.3 Development and Operations Lifecycle
+
+DevOps pada Albis Antique tidak berhenti pada CI/CD. Lifecycle menghubungkan perencanaan dan pengembangan aplikasi dengan proses deployment, operasi, monitoring, dan feedback yang menjadi masukan untuk iterasi berikutnya.
+
+```text
+PLAN → CODE → BUILD → TEST → RELEASE → DEPLOY
+  ↑                                           |
+  |                                           v
+FEEDBACK ← MONITOR ← OPERATE ←────────────────┘
+```
+
+| Tahap lifecycle | Penerapan pada Albis Antique | Tools / bukti |
+|---|---|---|
+| **Plan** | Menentukan kebutuhan fitur, bug, prioritas, dan pekerjaan keamanan. Hasilnya menjadi tugas yang dikerjakan tim. | GitHub Issues atau backlog dan diskusi tim. |
+| **Code** | Developer membuat feature branch, mengubah aplikasi Flask/Nginx, menjalankan pemeriksaan lokal, lalu mengirim Pull Request. | Git, GitHub, VS Code, `albis-ci.ps1`, `albis-ci.sh`. |
+| **Build** | Workflow membangun image Web dan Nginx dari source yang di-checkout. | GitHub Actions, Dockerfile, Docker Buildx. |
+| **Test** | Menjalankan lint, unit test, dependency audit, PostgreSQL migration/integration test, dan smoke test `/health`. | Python matrix, ShellCheck, Hadolint, `pip-audit`, pytest, PostgreSQL 16 service container. |
+| **Release** | Menandai versi source dengan Git tag dan menerbitkan image rilis ke registry privat. Image SHA dapat dipromosikan ke tag staging tanpa rebuild. | Git tag `v1.2.1`, GitHub Actions, Docker Hub `chi404/albis-antique`. |
+| **Deploy** | Memperbarui stack production melalui konfigurasi Compose yang dikelola Git. Untuk deployment pertama, image Web/Nginx dipin ke rilis `v1.2.1`; operator menjalankan Pull and redeploy di Portainer. | Portainer CE, Git Stack `pbl-ecommerce`, environment `WAF-DMZ`, `docker_compose.portainer.yml`. |
+| **Operate** | Menjaga container Web/Nginx, aplikasi Flask/Gunicorn, reverse proxy/WAF, dan PostgreSQL terpisah tetap berfungsi. Melakukan backup serta maintenance sesuai prosedur operasional. | Portainer, Docker, Ubuntu, BunkerWeb, Nginx, PostgreSQL. |
+| **Monitor** | Memeriksa status dan health container, logs aplikasi/proxy/WAF, serta security events dari host/agent yang telah terhubung. | Portainer, Docker logs, BunkerWeb/WAF logs, Wazuh. |
+| **Feedback** | Mengubah temuan bug, alert, atau masalah operasional menjadi issue/prioritas baru, lalu memulai iterasi Plan–Code berikutnya. | GitHub Issues/PR dan hasil analisis logs/alerts. |
+
+#### Contoh alur perubahan fitur
+
+1. Tim merencanakan fitur atau perbaikan berdasarkan kebutuhan dan temuan operasional.
+2. Developer membuat feature branch, mengembangkan perubahan, dan melakukan validasi lokal.
+3. Pull Request menjalankan quality gates GitHub Actions. Reviewer memeriksa perubahan sebelum merge ke `main`.
+4. Setelah merge atau rilis, workflow membangun dan menguji image Web/Nginx, lalu memublikasikannya ke Docker Hub. Image yang telah diuji dipromosikan ke staging tanpa rebuild sesuai trigger workflow.
+5. Untuk production, perubahan pin image dilakukan pada `docker_compose.portainer.yml` melalui Pull Request terpisah. Setelah merge, operator menggunakan **Pull and redeploy** pada Portainer.
+6. Tim memeriksa status stack/container, health check, fungsi aplikasi, dan logs yang relevan.
+7. Temuan selama operasi menjadi feedback dan pekerjaan baru pada backlog.
+
+#### Status lifecycle saat ini
+
+- **Sudah diterapkan:** alur planning/kontribusi melalui branch dan PR, CI otomatis, build dan publikasi image, JUnit artifacts dan Job Summary, staging image promotion, serta production delivery manual melalui Portainer.
+- **Sudah tersedia sebagai fondasi operasi/monitoring:** Portainer untuk status dan logs container, BunkerWeb/WAF logs, serta Wazuh untuk security events dari agent/host yang terhubung. Cakupan dashboard, alert, dan prosedur respons tetap mengikuti integrasi yang benar-benar aktif.
+- **Belum otomatis:** GitHub Actions belum memicu deployment production secara langsung. Operator masih menjalankan Pull and redeploy di Portainer setelah perubahan Compose di-merge.
+- **Belum dibuktikan selesai:** rollback production belum diuji. Rencana rollback adalah mengembalikan pin image ke tag rilis sebelumnya melalui perubahan Compose yang direview, lalu redeploy dan verifikasi.
+- **Catatan staging:** job promosi tag staging dan pemeriksaan digest sudah aktif. Hal ini tidak dengan sendirinya membuktikan adanya environment aplikasi staging terpisah yang sudah dideploy dan diuji end-to-end.
+
+Lifecycle ini bersifat berulang. Monitoring dan operasi bukan tahap akhir yang terpisah dari development; hasilnya menjadi feedback untuk perencanaan dan pengembangan versi berikutnya.
 
 ---
 
@@ -258,26 +319,35 @@ GitHub Actions menggunakan konfigurasi repository-level:
 
 Nilai token tidak boleh ditulis ke README, workflow, `.env` yang di-commit, atau log. Jangan membagikan token melalui chat atau screenshot.
 
-### 5.1 Tag image
+### 5.1 Pola tag image
 
-Untuk publikasi dari branch `main`, tag yang dihasilkan antara lain:
+Untuk publikasi dari branch `main`, workflow menghasilkan tag yang dapat berubah mengikuti branch, misalnya:
 
-| Komponen | Tag contoh |
+| Komponen | Pola tag |
 |---|---|
 | Web | `web-main` |
-| Web | `web-sha-f7353e3` |
+| Web | `web-sha-<short-sha>` |
 | Nginx | `nginx-main` |
-| Nginx | `nginx-sha-f7353e3` |
+| Nginx | `nginx-sha-<short-sha>` |
 
-Tag SHA bersifat penanda versi commit yang dapat ditelusuri. Tag `main` adalah penunjuk branch yang dapat berubah ketika ada publikasi baru.
+Tag SHA mengidentifikasi image berdasarkan commit. Tag `main` adalah penunjuk branch yang dapat berubah ketika ada publikasi baru.
 
-Untuk tag rilis semver seperti `v1.0.1`, metadata menghasilkan tag dengan pola `web-v1.0.1` dan `nginx-v1.0.1`.
+Untuk Git tag rilis semver, pola tag registry adalah `web-v<version>` dan `nginx-v<version>`.
 
-### 5.2 Bukti publikasi yang sudah diperiksa
+### 5.2 Rilis `v1.2.1`
 
-Pada 16 Desember 2026, run GitHub Actions akibat merge PR #54 berhasil pada seluruh job. Screenshot Docker Hub menunjukkan tag `web-main`, `web-sha-f7353e3`, `nginx-main`, dan `nginx-sha-f7353e3` pada repository `chi404/albis-antique`.
+Pada 18 Desember 2026, rilis `v1.2.1` telah dibuat dan dipush ke GitHub. Docker Hub private repository `chi404/albis-antique` memuat:
 
-Hasil tersebut membuktikan publikasi kedua image berhasil. Hasil itu **tidak** membuktikan deployment production sudah berjalan.
+| Komponen | Image rilis |
+|---|---|
+| Web | `chi404/albis-antique:web-v1.2.1` |
+| Nginx | `chi404/albis-antique:nginx-v1.2.1` |
+
+Run GitHub Actions yang dipicu oleh tag rilis berhasil untuk job CI, PostgreSQL migration/test, image build-publication, dan ringkasan. Job `promote-staging` dilewati pada event tag sesuai trigger job tersebut; promosi staging dijalankan pada push ke branch `main`.
+
+### 5.3 Credential registry
+
+Repository Docker Hub bersifat **Private**. GitHub Actions menggunakan `DOCKERHUB_USERNAME` dan secret `DOCKERHUB_TOKEN` dengan izin push. Portainer memiliki registry entry bernama `dockerhub-chi404` dengan autentikasi yang berhasil diuji. Untuk Portainer, gunakan token terpisah dengan izin **Read Only**. Token tidak boleh ditulis di Compose, README, Git, atau screenshot.
 
 ---
 
@@ -356,17 +426,17 @@ Hasil lokal yang diperiksa pada 16 Desember 2026:
 
 Jumlah test keseluruhan adalah 203; dua test PostgreSQL dilewati pada eksekusi lokal tanpa `TEST_DATABASE_URL`. Job `postgres-test` di GitHub menjalankannya dengan PostgreSQL service container.
 
-### 6.2 Upload artifact dan Job Summary — status pengerjaan
+### 6.2 Upload artifact dan Job Summary
 
-Perubahan JOB 4 pada branch `feat/ci-test-artifacts` mencakup:
+JOB 4 sudah di-merge ke `main` melalui PR #56. Implementasinya mencakup:
 
 - Upload laporan XML dari setiap matrix Python dengan `actions/upload-artifact@v7`.
 - Nama artifact: `laporan-test-py3.11`, `laporan-test-py3.13`, `laporan-test-py3.14`, dan `laporan-test-py3.15`.
 - `if: always()` agar upload tetap dicoba ketika test step gagal.
 - `retention-days: 7`.
-- Job `ringkasan` yang mengunduh laporan, menghitung total, passed, failed, errors, dan skipped, lalu menulis tabel ke `$GITHUB_STEP_SUMMARY`.
+- Job `ringkasan` mengunduh laporan, menghitung total, passed, failed, errors, dan skipped, lalu menulis tabel ke `$GITHUB_STEP_SUMMARY`.
 
-**Status dokumentasi saat ini:** perubahan tersebut telah diedit dan lolos pemeriksaan lokal `git diff --check`, `actionlint`, serta `bash -n`. PR JOB 4 belum dibuat/di-merge pada saat dokumentasi ini ditulis. Verifikasi upload artifact dan tampilan Summary pada GitHub Actions masih harus dilakukan setelah perubahan di-push.
+Verifikasi GitHub Actions menunjukkan empat artifact berhasil diunggah. Salah satu XML yang diperiksa berisi 203 test: 201 passed, 2 skipped, 0 failures, dan 0 errors. Job `ringkasan` juga tampil berhasil pada run pipeline.
 
 ---
 
@@ -382,7 +452,7 @@ Required status checks yang digunakan untuk melindungi `main` meliputi:
 - `postgres-test`
 - `image`
 
-Job `ringkasan` merupakan job pelaporan dan tidak ditetapkan sebagai required check pada perubahan JOB 4 saat ini.
+Job `ringkasan` merupakan job pelaporan. Required checks inti mencakup matrix `lint-test`, `postgres-migration`, `postgres-test`, `image`, serta CodeQL sesuai ruleset repository. Job `promote-staging` berjalan pada push ke `main`; ia memang dilewati pada event Pull Request. PR perubahan konfigurasi production #58 juga memerlukan approval dari reviewer selain pusher terakhir.
 
 Alur kontribusi:
 
@@ -403,9 +473,80 @@ Jangan menghapus required check inti hanya untuk membuat PR dapat di-merge. Keti
 
 ---
 
-## 8. Batas keamanan production
+## 8. Production deployment melalui Portainer
 
-Arsitektur production Albis Antique menggunakan server web/container dan database PostgreSQL yang dipisahkan. Pipeline CI tidak boleh menggunakan database production untuk unit test, integration test, migrasi, atau smoke test.
+### 8.1 Arsitektur target
+
+| Komponen | Konfigurasi |
+|---|---|
+| Deployment environment | `WAF-DMZ` |
+| Stack | `pbl-ecommerce` |
+| Git repository | `https://github.com/diyayoon/pbl317` |
+| Branch | `main` |
+| Compose path | `docker_compose.portainer.yml` |
+| Docker Hub repository | `chi404/albis-antique` (Private) |
+| Web image | `chi404/albis-antique:web-v1.2.1` |
+| Nginx image | `chi404/albis-antique:nginx-v1.2.1` |
+| Database | PostgreSQL eksternal, di luar stack Web/Nginx |
+
+Portainer Server dan Agent telah diperbarui ke versi `2.45.5`. Stack dikelola dari Git dan target deployment-nya adalah environment `WAF-DMZ`.
+
+### 8.2 Registry dan secret
+
+Registry Docker Hub ditambahkan di Portainer dengan nama `dockerhub-chi404`. Pengujian koneksi menampilkan `Registry connection successful`. Credential Portainer sebaiknya menggunakan token Docker Hub terpisah dengan izin **Read Only**. Jangan menaruh token atau credential registry di file Compose maupun README.
+
+GitHub Actions menggunakan secret `DOCKERHUB_TOKEN` untuk push image. Credential push GitHub dan credential pull Portainer dipisahkan berdasarkan fungsi dan least privilege.
+
+### 8.3 Konfigurasi Compose production
+
+File khusus Portainer adalah `docker_compose.portainer.yml`. File `docker-compose.yml` untuk development/local build tetap dipertahankan dan tidak digantikan oleh konfigurasi production.
+
+Konfigurasi production yang diterapkan:
+
+```yaml
+services:
+  web:
+    image: chi404/albis-antique:web-v1.2.1
+    pull_policy: always
+    environment:
+      APP_ENV: production
+    volumes:
+      - instance_data:/app/instance
+
+  nginx:
+    image: chi404/albis-antique:nginx-v1.2.1
+    pull_policy: always
+```
+
+Snippet di atas hanya menunjukkan properti deployment utama; pengaturan environment, health check, security options, ports, dan networks lainnya tetap berada di file Compose lengkap.
+
+Ketentuan yang dipertahankan:
+
+- `instance_data:/app/instance` tetap digunakan agar data upload aplikasi persisten saat container diganti.
+- Network `app_net` dan external network `bw-services` tetap digunakan.
+- Nginx tetap bind ke `127.0.0.1:8081` pada host dan dilayani dari jalur BunkerWeb.
+- PostgreSQL tidak ditambahkan ke stack ini dan tetap berada di server database terpisah.
+- Service `migrate` memakai image Web yang sama dan profile `tools`; migrasi tidak berjalan otomatis hanya karena stack utama dideploy.
+- `APP_ENV` untuk `web` dan `migrate` ditetapkan literal `production` agar nilai environment Portainer tidak mengubah mode aplikasi.
+- `pull_policy: always` meminta Docker Compose menarik image yang dirujuk sebelum menjalankan service.
+
+### 8.4 Prosedur deployment
+
+1. Buat feature branch untuk perubahan `docker_compose.portainer.yml`.
+2. Pin image Web dan Nginx ke tag rilis semver yang sudah diterbitkan.
+3. Validasi Compose secara lokal menggunakan `docker compose -f .\docker_compose.portainer.yml config --quiet`. Untuk validasi, variabel wajib dapat diberi nilai dummy sementara; jangan menyimpan nilai dummy tersebut ke environment production.
+4. Jalankan `git diff --check`, commit, push, lalu buat Pull Request ke `main`.
+5. Tunggu required checks dan approval reviewer. Jangan bypass proteksi branch.
+6. Setelah PR di-merge, buka Portainer → environment `WAF-DMZ` → Stacks → `pbl-ecommerce`.
+7. Pastikan source Git mengarah ke repository `diyayoon/pbl317`, branch `main`, dan file `docker_compose.portainer.yml`.
+8. Jalankan **Pull and redeploy** untuk menarik Compose terbaru dan image versi yang dipin.
+9. Periksa status stack/container dan health check Web serta Nginx.
+
+Deployment pertama dengan image `v1.2.1` telah dilakukan setelah PR #58 digabungkan. Portainer menampilkan stack `pbl-ecommerce` berstatus **Healthy**, target **1/1 synced**, source Git sehat, branch `main`, dan Compose path yang benar. Status ini adalah bukti sinkronisasi stack; pemeriksaan lanjutan pada halaman Containers tetap disarankan untuk mencocokkan image tag yang sedang berjalan.
+
+### 8.5 Isolasi database dan keamanan
+
+Arsitektur production Albis Antique menggunakan server Web/container dan PostgreSQL yang dipisahkan. Pipeline CI tidak boleh menggunakan database production untuk unit test, integration test, migrasi, atau smoke test.
 
 Aturan wajib:
 
@@ -413,40 +554,42 @@ Aturan wajib:
 2. Tidak mengirim secret production ke GitHub Actions pada tahap CI.
 3. Tidak menjalankan migration test pada database production.
 4. Tidak menganggap image yang berhasil di-push sebagai bukti aplikasi sudah ter-deploy.
-5. Deployment ke production harus memakai image dengan tag/digest yang telah lolos pengujian.
-6. Perubahan deployment harus memiliki health check dan prosedur pemulihan bila deployment gagal.
+5. Production menggunakan tag versi yang eksplisit, bukan tag mutable `latest`.
+6. Jangan menghapus volume `instance_data` atau stack/database eksternal saat melakukan pembaruan aplikasi.
+7. Jalankan migrasi production secara terencana menggunakan service `migrate`/profile `tools` hanya bila release memerlukan perubahan skema dan setelah backup serta pengecekan koneksi.
 
-Smoke test CI saat ini memakai lingkungan container sementara dan database lokal/SQLite untuk memeriksa endpoint health. Ia tidak menguji koneksi ke database production dan bukan pengganti end-to-end test terhadap seluruh layanan.
+Smoke test CI memakai lingkungan container sementara dan tidak menguji koneksi ke database production. Health check `/health` aplikasi tidak membuktikan seluruh alur bisnis atau koneksi database telah diuji end-to-end.
 
 ---
 
-## 9. Roadmap CD berikutnya
-
-Tahapan berikutnya mengikuti tujuan M10 dan kebutuhan integrasi production:
+## 9. Status pekerjaan M10 dan tindak lanjut
 
 ### JOB 4 — Artifact dan Job Summary
 
 - [x] Generate JUnit XML secara lokal.
 - [x] Tambahkan `laporan-test.xml` ke `.gitignore`.
 - [x] Rapikan format XML agar mudah dibaca.
-- [x] Tambahkan konfigurasi upload artifact pada branch pengerjaan.
-- [x] Tambahkan konfigurasi job `ringkasan` pada branch pengerjaan.
-- [ ] Commit, push, dan buka PR.
-- [ ] Verifikasi empat artifact tersedia pada GitHub Actions.
-- [ ] Verifikasi tabel ringkasan muncul, termasuk saat ada job gagal.
+- [x] Upload empat artifact JUnit dari matrix Python ke GitHub Actions.
+- [x] Buat job `ringkasan` dan tampilkan hasil di GitHub Step Summary.
+- [x] Verifikasi artifact dan ringkasan pada run GitHub Actions.
+- [x] Merge PR #56 ke `main`.
 
-### JOB 5 — Promotion dan deployment
+### JOB 5 — Promotion, release, dan production delivery
 
-- [ ] Membuat GitHub Environment `staging`.
-- [ ] Mempromosikan image berdasarkan commit SHA ke tag staging tanpa rebuild.
-- [ ] Membuktikan digest image hasil promosi sama dengan digest image asal.
-- [ ] Menyiapkan versi rilis semver dan mendorong Git tag.
-- [ ] Menghubungkan deployment staging ke server target.
-- [ ] Menyiapkan deployment production dengan persetujuan yang sesuai kemampuan paket/repository GitHub.
-- [ ] Menjalankan health check pasca-deployment.
-- [ ] Menyiapkan rollback ke image versi sebelumnya.
+- [x] Membuat GitHub Environment `staging`.
+- [x] Mempromosikan image berdasarkan commit SHA ke tag staging tanpa rebuild.
+- [x] Memverifikasi kesamaan digest image sumber dan target pada job promosi.
+- [x] Membuat dan push Git tag rilis `v1.2.1`.
+- [x] Memastikan tag Docker Hub `web-v1.2.1` dan `nginx-v1.2.1` tersedia.
+- [x] Mengonfigurasi registry Docker Hub private di Portainer dengan autentikasi yang berhasil diuji.
+- [x] Mengubah Compose production agar memakai image rilis, `pull_policy: always`, dan `APP_ENV: production`.
+- [x] Merge PR #58 setelah required checks dan approval.
+- [x] Menjalankan **Pull and redeploy** stack `pbl-ecommerce` di environment `WAF-DMZ`.
+- [x] Memeriksa status stack Portainer: Healthy dan target 1/1 synced.
+- [ ] Memeriksa kembali halaman Containers dan mencocokkan image aktif dengan tag `v1.2.1`.
+- [ ] Menulis dan menguji prosedur rollback ke tag rilis sebelumnya.
 
-Detail teknis deployment harus disesuaikan dengan mekanisme operasional server dan Portainer yang benar-benar dipakai. Jangan menambahkan kredensial production ke workflow sebelum desain secret, akses jaringan, dan cakupan deployment ditetapkan.
+**Batas implementasi saat ini:** pipeline GitHub Actions membangun, menguji, memublikasikan, dan mempromosikan image ke staging. Production deployment sudah berjalan melalui Portainer, tetapi pemicunya masih manual melalui UI Portainer, bukan job GitHub Actions otomatis. Deployment production berikutnya dilakukan dengan mengubah pin tag image melalui PR, kemudian Pull and redeploy di Portainer.
 
 ---
 
@@ -468,6 +611,10 @@ Periksa apakah pytest benar-benar menghasilkan `laporan-test.xml`, apakah path u
 
 Pastikan repository `chi404/albis-antique` masih tersedia dan private, variable `DOCKERHUB_USERNAME` benar, secret `DOCKERHUB_TOKEN` valid, serta token memiliki izin push. Jangan menampilkan nilai token pada log.
 
+### Portainer gagal menarik private image
+
+Periksa apakah registry `dockerhub-chi404` masih tersimpan, uji koneksi registry, dan pastikan stack menggunakan registry credential tersebut. Periksa juga ejaan repository serta tag image (`web-vX.Y.Z` atau `nginx-vX.Y.Z`). Jangan memasukkan token Docker Hub ke file Compose.
+
 ### Smoke test gagal
 
 Periksa status dan log kedua container. Pastikan image Web/Nginx menggunakan tag commit yang sama, jaringan container terbentuk, reverse proxy mengarah ke service Web, dan endpoint `/health` mengembalikan status sehat.
@@ -480,6 +627,8 @@ Periksa readiness PostgreSQL service, nilai `MIGRATION_DATABASE_URL`, `CI_POSTGR
 
 ## 11. Ringkasan
 
-Per 16 Desember 2026, Albis Antique telah memiliki CI multi-Python, PostgreSQL migration dan test job terpisah, build serta smoke test image, dan publikasi image Web/Nginx ke private Docker Hub repository. Publikasi image dari merge ke `main` telah dibuktikan berhasil.
+Per 18 Desember 2026, Albis Antique telah menerapkan CI multi-Python, PostgreSQL migration dan integration test terpisah, Docker build + smoke test, publikasi image Web/Nginx ke private Docker Hub, JUnit XML artifact, Job Summary, promosi image staging tanpa rebuild, dan rilis semver `v1.2.1`.
 
-JOB 4 M10 sedang disiapkan untuk menyimpan laporan JUnit XML sebagai artifact dan menampilkan Job Summary. Tahap promosi staging dan deployment production belum aktif. Dengan demikian, status proyek saat ini adalah **CI + container image publication**, bukan full automatic production deployment.
+Production delivery sudah berhasil dilakukan melalui Portainer CE Git Stack. Stack `pbl-ecommerce` pada environment `WAF-DMZ` menggunakan repository `diyayoon/pbl317`, branch `main`, dan file `docker_compose.portainer.yml`. Compose production mem-pin image ke `web-v1.2.1` dan `nginx-v1.2.1`, menggunakan `pull_policy: always`, dan mempertahankan volume upload serta database PostgreSQL eksternal. Setelah **Pull and redeploy**, Portainer menampilkan status stack **Healthy** dan target **1/1 synced**.
+
+Status keseluruhan adalah **Development and Operations Lifecycle dengan CI + Docker image publication + staging promotion + controlled/manual production delivery**. Siklus Plan–Code–Build–Test–Release–Deploy–Operate–Monitor–Feedback telah didokumentasikan; deployment production belum otomatis dipicu oleh GitHub Actions. Pekerjaan lanjutan yang masih terbuka adalah verifikasi akhir image aktif di halaman Containers serta prosedur rollback yang terdokumentasi dan teruji.
