@@ -59,13 +59,14 @@
     data-login-url="{{ url_for('auth.login') }}"
     data-login-icon-url="{{ url_for('static', filename='images/icons/login.svg') }}"
 >
+    <a class="skip-link" href="#konten-utama">Lewati ke konten utama</a>
     <div id="snowfall" class="snowfall" aria-hidden="true"></div>
 
     {% if not is_customer_workspace and not is_admin_workspace %}
         {% include 'partials/navbar.html' %}
     {% endif %}
 
-    <main id="konten-utama">
+    <main id="konten-utama" tabindex="-1">
         {% include 'partials/flash.html' %}
 
         {% if is_customer_workspace %}

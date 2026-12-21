@@ -1,5 +1,36 @@
+from html.parser import HTMLParser
+from pathlib import Path
+
 from app.models import AuditLog, User
 from tests.conftest import PASSWORD, daftar_dan_login, login_admin
+
+
+class _MarkupInspector(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.inline_style_attributes = []
+        self.mains = []
+        self.skip_links = []
+        self._active_skip_link = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if "style" in attributes:
+            self.inline_style_attributes.append(attributes["style"])
+        if tag == "main":
+            self.mains.append(attributes)
+        if tag == "a" and attributes.get("href") == "#konten-utama":
+            self._active_skip_link = {"href": attributes["href"], "text": []}
+
+    def handle_data(self, data):
+        if self._active_skip_link is not None:
+            self._active_skip_link["text"].append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self._active_skip_link is not None:
+            self._active_skip_link["text"] = "".join(self._active_skip_link["text"]).strip()
+            self.skip_links.append(self._active_skip_link)
+            self._active_skip_link = None
 
 
 def test_header_keamanan_dan_cookie(client):
@@ -10,6 +41,55 @@ def test_header_keamanan_dan_cookie(client):
     assert r.headers["X-Content-Type-Options"] == "nosniff"
     assert r.headers["X-Frame-Options"] == "DENY"
     assert "Referrer-Policy" in r.headers
+
+
+def test_skip_link_menuju_konten_utama(client):
+    response = client.get("/")
+    inspector = _MarkupInspector()
+    inspector.feed(response.get_data(as_text=True))
+
+    assert response.status_code == 200
+    assert any(link["text"] == "Lewati ke konten utama" for link in inspector.skip_links)
+    assert any(link["href"] == "#konten-utama" for link in inspector.skip_links)
+    assert any(main.get("id") == "konten-utama" for main in inspector.mains)
+    assert any(
+        main.get("id") == "konten-utama" and main.get("tabindex") == "-1"
+        for main in inspector.mains
+    )
+
+
+def test_csp_style_src_mengizinkan_font_eksternal_tanpa_inline(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    csp = response.headers.get("Content-Security-Policy")
+    assert csp
+
+    directives = {
+        parts[0]: parts[1:]
+        for directive in csp.split(";")
+        if (parts := directive.strip().split())
+    }
+    assert "style-src" in directives
+    assert "'unsafe-inline'" not in directives["style-src"]
+    assert directives["style-src"] == [
+        "'self'",
+        "https://fonts.googleapis.com",
+    ]
+
+
+def test_seluruh_template_tidak_memiliki_atribut_style_inline():
+    template_root = Path(__file__).resolve().parents[1] / "app" / "templates"
+    templates = sorted(template_root.rglob("*.html"))
+    assert templates, "Tidak ada template HTML yang ditemukan."
+
+    violations = []
+    for template in templates:
+        inspector = _MarkupInspector()
+        inspector.feed(template.read_text(encoding="utf-8"))
+        if inspector.inline_style_attributes:
+            violations.append(f"{template.relative_to(template_root)}: {inspector.inline_style_attributes}")
+
+    assert not violations, "Atribut style inline ditemukan:\n" + "\n".join(violations)
 
 
 def test_halaman_error_tidak_membocorkan_detail(client):

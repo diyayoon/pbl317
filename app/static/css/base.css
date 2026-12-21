@@ -71,6 +71,28 @@ body {
     overflow-x: hidden;
 }
 
+/* Tautan lewati navigasi, terlihat saat mendapat fokus keyboard. */
+.skip-link {
+    position: fixed;
+    top: -5rem;
+    left: 1rem;
+    z-index: 9999;
+    padding: .75rem 1rem;
+    border: 2px solid #F4E9CB;
+    border-radius: 10px;
+    background: #19313D;
+    color: #FFFFFF;
+    font-weight: 700;
+    line-height: 1.3;
+    box-shadow: 0 8px 24px rgba(25, 49, 61, .24);
+}
+
+.skip-link:focus {
+    top: 1rem;
+    outline: 3px solid #FFFFFF;
+    outline-offset: 3px;
+}
+
 /* Halaman saat menu HP terbuka (scroll dikunci) */
 body.menu-terbuka {
     overflow: hidden;
@@ -113,6 +135,10 @@ button {
 .container {
     width: min(var(--lebar-konten), calc(100% - 40px));
     margin-inline: auto;
+}
+
+.container--sempit {
+    max-width: 760px;
 }
 
 /* Jarak atas-bawah setiap section */
