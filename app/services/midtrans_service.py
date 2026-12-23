@@ -18,6 +18,7 @@ from app.utils import audit
 
 LUNAS = {"settlement"}          # capture dihitung lunas hanya bila fraud_status == accept
 GAGAL_BATAL = {"cancel", "expire"}
+STATUS_CHARGEBACK = {"chargeback", "partial_chargeback"}
 
 
 class ErrorMidtrans(Exception):
@@ -148,6 +149,76 @@ class LayananMidtrans:
                 actor_role="gateway", outcome="rejected", severity="high", context={"received_status": ts[:30]}, commit=True,
             )
             raise ErrorMidtrans("Status transaksi tidak valid.", 400)
+        status_gateway_sebelumnya = (payment.gateway_status or "").lower()
+        if ts in STATUS_CHARGEBACK:
+            # Chargeback adalah anomali eksternal setelah pembayaran, bukan refund aplikasi.
+            # Callback berulang dan status partial setelah chargeback penuh tidak boleh
+            # membuat event chargeback kedua atau mengubah hasil yang lebih final.
+            if ts == status_gateway_sebelumnya or (
+                status_gateway_sebelumnya == "chargeback" and ts == "partial_chargeback"
+            ):
+                audit.catat(
+                    "midtrans_notifikasi_duplikat", "order", order.id,
+                    "Notifikasi chargeback Midtrans berulang atau lebih lama diabaikan.",
+                    actor_role="gateway", outcome="duplicate", severity="low", commit=True,
+                )
+                return "perlu_penanganan"
+
+            payment.gateway_status = ts[:30]
+            payment.gateway_payment_type = str(data.get("payment_type") or "")[:40] or None
+            payment.gateway_transaction_id = str(data.get("transaction_id") or "")[:64] or None
+            payment.review_note = (
+                f"Midtrans melaporkan {ts.replace('_', ' ')} di luar proses refund aplikasi; "
+                "perlu peninjauan admin. Status pembayaran dan pesanan tidak diubah."
+            )
+            alasan_chargeback = (
+                f"Midtrans melaporkan {ts.replace('_', ' ')}; wajib ditinjau admin sebelum pengiriman."
+            )
+            perlu_tahan_order = not order.ditahan
+            order.review_required = True
+            if perlu_tahan_order:
+                order.review_verified_by = None
+                order.review_verified_at = None
+            alasan_sebelumnya = order.review_reason or ""
+            if alasan_chargeback not in alasan_sebelumnya:
+                order.review_reason = (
+                    f"{alasan_sebelumnya[:160]} | {alasan_chargeback}"
+                    if alasan_sebelumnya else alasan_chargeback
+                )[:300]
+            audit.catat(
+                "midtrans_balik_dana_eksternal", "order", order.id,
+                f"Midtrans melaporkan {ts.replace('_', ' ')}; perlu peninjauan admin.",
+                actor_role="gateway", outcome="flagged", severity="high",
+                context={
+                    "total": int(order.total),
+                    "order_number": order.order_number,
+                    "transaction_status": ts,
+                    "previous_gateway_status": status_gateway_sebelumnya or None,
+                    "payment_status": payment.status,
+                },
+            )
+            if perlu_tahan_order:
+                audit.catat(
+                    "pesanan_ditahan_review", "order", order.id, alasan_chargeback,
+                    actor_role="gateway", event_action="order.held_for_review",
+                    category="commerce", outcome="flagged", severity="high",
+                    context={
+                        "order_number": order.order_number,
+                        "review_required": True,
+                        "trigger": "payment.refund_chargeback_external",
+                    },
+                )
+            db.session.commit()
+            return "perlu_penanganan"
+
+        if status_gateway_sebelumnya in STATUS_CHARGEBACK:
+            # Settlement/capture yang terlambat tidak boleh menghapus tanda chargeback.
+            audit.catat(
+                "midtrans_notifikasi_duplikat", "order", order.id,
+                "Status Midtrans setelah chargeback diabaikan; peninjauan admin tetap diperlukan.",
+                actor_role="gateway", outcome="duplicate", severity="low", commit=True,
+            )
+            return "perlu_penanganan"
         if payment.status == "Disetujui":   # callback ulang tidak boleh menurunkan status atau memproses ulang pembayaran
             audit.catat(
                 "midtrans_notifikasi_duplikat", "order", order.id, "Notifikasi diterima setelah pembayaran sudah disetujui.",
@@ -193,6 +264,7 @@ class LayananMidtrans:
                         order.id,
                         order.order_number,
                         actor_role="gateway",
+                        context={"total": int(order.total), "order_number": order.order_number},
                     )
 
                     audit.catat(
@@ -222,6 +294,7 @@ class LayananMidtrans:
                         order.id,
                         order.order_number,
                         actor_role="gateway",
+                        context={"total": int(order.total), "order_number": order.order_number},
                     )
 
                     if order.certificate_delivery is None:
