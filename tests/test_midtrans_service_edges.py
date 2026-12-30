@@ -8,9 +8,9 @@ from types import SimpleNamespace
 import pytest
 
 from app.extensions import db
-from app.models import Order, Product
+from app.models import AuditLog, Order, Product, RefundRequest
 from app.services import midtrans_service as ms
-from tests.conftest import buat_alamat, daftar_dan_login
+from tests.conftest import buat_alamat, daftar_dan_login, login_admin
 
 KUNCI_UJI = "SB-Mid-server-EDGE-TEST"
 
@@ -253,6 +253,90 @@ def test_capture_tanpa_fraud_accept_ditahan_dan_tidak_dianggap_lunas(app, client
         assert order.payment.status == "Menunggu pembayaran"
         assert order.payment.paid_at is None
         assert "belum diterima" in order.payment.review_note
+
+
+@pytest.mark.parametrize("chargeback_status", ["chargeback", "partial_chargeback"])
+def test_chargeback_setelah_settlement_ditandai_admin_tanpa_refund_atau_perubahan_stok(
+    app, client, midtrans_ready, jsonl, chargeback_status
+):
+    order_data = _order(client)
+    with app.app_context():
+        order = db.session.get(Order, order_data["id"])
+        stock_after_checkout = db.session.get(Product, 1).stock
+        assert ms.LayananMidtrans.terapkan(_status_data(order_data)) == "lunas"
+        assert order.payment.status == "Disetujui"
+        assert order.status == "Diproses"
+
+        chargeback = _status_data(order_data, chargeback_status)
+        chargeback.update({
+            "signature_key": "secret-signature-test-value",
+            "server_key": "secret-server-key-test-value",
+        })
+        assert ms.LayananMidtrans.terapkan(chargeback) == "perlu_penanganan"
+        db.session.expire_all()
+        order = db.session.get(Order, order_data["id"])
+        assert order.payment.status == "Disetujui"
+        assert order.status == "Diproses"
+        assert order.payment.gateway_status == chargeback_status
+        assert chargeback_status.replace("_", " ") in order.payment.review_note
+        assert "perlu peninjauan admin" in order.payment.review_note
+        assert order.ditahan is True
+        assert chargeback_status.replace("_", " ") in order.review_reason
+        assert order.stock_returned is False
+        assert db.session.get(Product, 1).stock == stock_after_checkout
+        assert RefundRequest.query.filter_by(order_id=order.id).count() == 0
+
+    event, = jsonl("payment.refund_chargeback_external")
+    assert event["event_category"] == "payment"
+    assert event["outcome"] == "flagged"
+    assert event["severity"] == "high"
+    assert event["actor_role"] == "gateway"
+    assert event["target_id"] == str(order_data["id"])
+    assert event["context"]["total"] == order_data["total"]
+    assert event["context"]["order_number"] == order_data["orderNumber"]
+    assert event["context"]["transaction_status"] == chargeback_status
+    assert "secret-signature-test-value" not in json.dumps(event)
+    assert "secret-server-key-test-value" not in json.dumps(event)
+    assert "signature_key" not in json.dumps(event).lower()
+    assert "server_key" not in json.dumps(event).lower()
+    held_event, = jsonl("order.held_for_review")
+    assert held_event["event_category"] == "commerce"
+    assert held_event["context"]["trigger"] == "payment.refund_chargeback_external"
+
+    # Pengulangan dan settlement lama tidak boleh menghapus tanda review atau menggandakan event.
+    with app.app_context():
+        assert ms.LayananMidtrans.terapkan(chargeback) == "perlu_penanganan"
+        assert ms.LayananMidtrans.terapkan(_status_data(order_data)) == "perlu_penanganan"
+        db.session.expire_all()
+        order = db.session.get(Order, order_data["id"])
+        assert order.payment.gateway_status == chargeback_status
+        assert order.payment.status == "Disetujui"
+        assert order.status == "Diproses"
+        assert order.ditahan is True
+        assert db.session.get(Product, 1).stock == stock_after_checkout
+        assert AuditLog.query.filter_by(
+            event_action="payment.refund_chargeback_external", target_id=str(order.id)
+        ).count() == 1
+
+    assert len(jsonl("payment.refund_chargeback_external")) == 1
+    assert len(jsonl("payment.notification.duplicate")) == 2
+
+    admin = app.test_client()
+    login_admin(admin)
+    response = admin.get("/admin/api/pembayaran")
+    assert response.status_code == 200
+    payment, = [row for row in response.get_json() if row["order_id"] == order_data["id"]]
+    assert payment["gateway_status"] == chargeback_status
+    assert "perlu peninjauan admin" in payment["catatan"]
+    orders_response = admin.get("/admin/api/pesanan")
+    assert orders_response.status_code == 200
+    admin_order, = [row for row in orders_response.get_json() if row["id"] == order_data["id"]]
+    assert admin_order["ditahan"] is True
+    assert chargeback_status.replace("_", " ") in admin_order["alasanTahan"]
+    blocked_shipment = admin.patch(
+        f"/admin/api/pesanan/{order_data['id']}", json={"status": "Dikirim"}
+    )
+    assert blocked_shipment.status_code == 422
 
 
 def test_pembayaran_pesanan_ditahan_melunasi_payment_tanpa_memproses_order(app, client, midtrans_ready):

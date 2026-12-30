@@ -408,14 +408,14 @@ document.addEventListener('DOMContentLoaded', () => {
         st.append(statusTag(p.status));
         row.append(st);
 
-        const detailStatus = p.gateway_status
-            ? `Status gerbang pembayaran: ${p.gateway_status}`
-            : (
-                p.catatan ||
-                (p.method === 'Midtrans'
-                    ? 'Diperbarui otomatis oleh Midtrans.'
-                    : 'Tidak ada catatan.')
-            );
+        const detailStatus = [
+            p.gateway_status ? `Status gerbang pembayaran: ${p.gateway_status}` : '',
+            p.catatan ? `Catatan: ${p.catatan}` : '',
+        ].filter(Boolean).join(' · ') || (
+            p.method === 'Midtrans'
+                ? 'Diperbarui otomatis oleh Midtrans.'
+                : 'Tidak ada catatan.'
+        );
 
         row.append(make('td', '', detailStatus));
 
